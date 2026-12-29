@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+/* One light theme, chosen for strong contrast. Text colours meet WCAG AAA (7:1) on white. */
+@theme {
+  --color-page: #f2f5f9;
+  --color-surface: #ffffff;
+  --color-ink: #14202e;
+  --color-muted: #44526a;
+  --color-line: #c5d0de;
+  --color-control: #6b7a90;
+
+  --color-primary: #0f4a96;
+  --color-primary-dark: #0b3772;
+  --color-primary-soft: #e4eefb;
+
+  --color-good: #0a5a26;
+  --color-good-soft: #e1f3e6;
+  --color-notice: #6b4100;
+  --color-notice-soft: #fff0cc;
+  --color-danger: #96161f;
+  --color-danger-soft: #fce8e8;
+
+  --font-sans: var(--font-hyperlegible), system-ui, sans-serif;
+}
+
+/* A larger base size enlarges every rem-based size, and still respects browser settings. */
+html {
+  font-size: 118.75%;
+  color-scheme: light;
+  scroll-padding-top: 1rem;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  line-height: 1.5;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+button:not(:disabled),
+summary,
+label:has(input:not(:disabled)) {
+  cursor: pointer;
+}
+
+/* A thick focus outline that shows on both light and dark areas. */
+:focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px #ffd34d;
+}
+
+h1:focus,
+h2:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
