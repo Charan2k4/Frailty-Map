@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -13,6 +13,7 @@ class Option(BaseModel):
     value: str
     label: str
     short_label: str | None = None
+    hint: str | None = Field(default=None, description="Short explanation shown under the answer")
     rank: int | None = Field(default=None, description="Order on a chart. Not a clinical score.")
 
 
@@ -30,10 +31,10 @@ class Question(BaseModel):
     question_text: str
     short_title: str
     help_text: str | None
-    input_type: Literal["single_choice", "number"]
+    input_type: Literal["single_choice", "number", "text"]
     options: list[Option]
     min_value: int | None
-    max_value: int | None
+    max_value: int | None = Field(description="For a text question, the most characters allowed")
     unit: str | None
     is_required: bool
     show_when: ShowWhen | None
@@ -102,6 +103,3 @@ class MobilityRecord(BaseModel):
     movement_rank: int | None
     physical_independence: str | None
     independence_rank: int | None
-
-
-Row = dict[str, Any]

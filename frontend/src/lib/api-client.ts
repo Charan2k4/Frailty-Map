@@ -13,6 +13,8 @@ export class ApiError extends Error {
   }
 }
 
+const OWN_RULE = "Value error, "; // how the API marks messages written by us
+
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 async function accessToken(): Promise<string | null> {
@@ -68,5 +70,9 @@ export async function api<T>(method: Method, path: string, body?: unknown): Prom
 }
 
 export function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
+  if (!(error instanceof ApiError)) return "Something went wrong. Please try again.";
+  // Rules such as "the last date must be after the first" come with their own explanation.
+  const details = Array.isArray(error.details) ? (error.details as { message?: string }[]) : [];
+  const rule = details.find((d) => d.message?.startsWith(OWN_RULE))?.message;
+  return rule ? `${rule.slice(OWN_RULE.length)}.` : error.message;
 }

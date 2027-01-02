@@ -1,18 +1,20 @@
 "use client";
 
-import { FileHeart, HeartPulse, LogOut, Phone, Pill, UserRound } from "lucide-react";
+import { FileHeart, HeartPulse, LogOut, Phone, UserRound } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/card";
 import { QueryView, SaveError } from "@/components/ui/feedback";
 import { Field, SelectField } from "@/components/ui/field";
+import { PhoneLink } from "@/components/ui/phone-link";
 import { optionalText, RecordList } from "@/components/ui/record-list";
-import { timeSlots } from "@/features/medicines/medicine-checklist";
-import { useMedicationChanges, useMedications, useProfile, useRecordList, useUpdateProfile } from "@/hooks/queries";
+import { MyMedicines } from "@/features/medicines/my-medicines";
+import { useProfile, useRecordList, useUpdateProfile } from "@/hooks/queries";
 import { signOut } from "@/lib/api-client";
 import { formatDate, toIso } from "@/lib/dates";
+import { labelOf } from "@/lib/options";
 import { conditionService, contactService, historyService } from "@/services";
-import type { Gender, HistoryType, Profile, TimeSlot } from "@/types/api";
+import type { Gender, HistoryType, Profile } from "@/types/api";
 
 const genders: { value: Gender; label: string }[] = [
   { value: "female", label: "Female" },
@@ -21,7 +23,7 @@ const genders: { value: Gender; label: string }[] = [
   { value: "prefer_not_to_say", label: "Prefer not to say" },
 ];
 
-const historyTypes: { value: HistoryType; label: string }[] = [
+export const historyTypes: { value: HistoryType; label: string }[] = [
   { value: "surgery", label: "Operation" },
   { value: "hospital_stay", label: "Hospital stay" },
   { value: "fall", label: "Fall" },
@@ -30,16 +32,13 @@ const historyTypes: { value: HistoryType; label: string }[] = [
   { value: "other", label: "Other" },
 ];
 
-const labelOf = (options: { value: string; label: string }[], value: string | null) =>
-  options.find((o) => o.value === value)?.label;
-
 export function ProfilePage() {
   return (
     <>
       <PageHeader title="My profile" />
       <div className="space-y-5">
         <PersonalDetails />
-        <Medicines />
+        <MyMedicines />
         <Conditions />
         <MedicalHistory />
         <Contacts />
@@ -51,7 +50,7 @@ export function ProfilePage() {
   );
 }
 
-function PersonalDetails() {
+export function PersonalDetails() {
   const profile = useProfile();
   const [editing, setEditing] = useState(false);
   return (
@@ -88,7 +87,7 @@ function Details({ profile }: { profile: Profile }) {
       {rows.map(([label, value]) => (
         <div key={label}>
           <dt className="text-muted">{label}</dt>
-          <dd className="text-lg font-semibold break-words">{value ?? <span className="font-normal text-muted">Not added</span>}</dd>
+          <dd className="text-lg font-semibold wrap-anywhere">{value ?? <span className="font-normal text-muted">Not added</span>}</dd>
         </div>
       ))}
     </dl>
@@ -137,53 +136,6 @@ function DetailsForm({ profile, onClose }: { profile: Profile; onClose: () => vo
         </Button>
       </div>
     </form>
-  );
-}
-
-function Medicines() {
-  const query = useMedications();
-  const changes = useMedicationChanges();
-  return (
-    <div id="medicines">
-      <Card title="My medicines" icon={Pill}>
-        <RecordList
-          noun="medicine"
-          emptyText="No medicines added yet."
-          query={query}
-          {...changes}
-          fields={[
-            { name: "name", label: "Name of medicine", required: true, maxLength: 160 },
-            { name: "dosage", label: "Dose", hint: "For example: 1 tablet", maxLength: 80 },
-            { name: "times", label: "When do you take it?", hint: "Leave empty if you take it only when needed.", type: "checkboxes", options: timeSlots },
-            { name: "instructions", label: "Instructions", hint: "For example: after food", maxLength: 300 },
-          ]}
-          blank={{ name: "", dosage: "", times: [], instructions: "" }}
-          toForm={(m) => ({ name: m.name, dosage: m.dosage ?? "", times: m.times, instructions: m.instructions ?? "" })}
-          toInput={(v) => ({
-            name: (v.name as string).trim(),
-            dosage: optionalText(v, "dosage"),
-            instructions: optionalText(v, "instructions"),
-            times: v.times as TimeSlot[],
-          })}
-          itemName={(m) => m.name}
-          removeWarning="It will leave your daily list. Past records are kept."
-          renderItem={(m) => (
-            <>
-              <p className="text-lg font-bold">{m.name}</p>
-              <p className="text-lg text-muted">
-                {[
-                  m.dosage,
-                  m.times.length ? m.times.map((t) => labelOf(timeSlots, t)).join(", ") : "Only when needed",
-                  m.instructions,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </>
-          )}
-        />
-      </Card>
-    </div>
   );
 }
 
@@ -280,9 +232,7 @@ function Contacts() {
           <>
             <p className="text-lg font-bold">{c.name}</p>
             {c.relationship && <p className="text-lg text-muted">{c.relationship}</p>}
-            <a className="text-lg font-semibold text-primary underline underline-offset-4" href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}>
-              {c.phone}
-            </a>
+            <PhoneLink number={c.phone} />
           </>
         )}
       />

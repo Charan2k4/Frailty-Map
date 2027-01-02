@@ -4,7 +4,7 @@ import pytest
 
 from app.services.dashboard import week_progress
 from app.services.profiles import age_on
-from app.services.schedules import next_date, on_day, upcoming_appointments
+from app.services.schedules import missed, next_date, on_day, upcoming, upcoming_appointments
 from app.utils.dates import is_valid_timezone, month_end, month_start, today_in
 
 ID = "00000000-0000-0000-0000-000000000001"
@@ -12,6 +12,7 @@ ID = "00000000-0000-0000-0000-000000000001"
 
 def item(day, repeats="none", until=None, **extra):
     base = {"id": ID, "kind": "appointment", "title": "Check-up", "start_time": None, "location": None, "notes": None}
+    base["updated_at"] = "2026-01-01T00:00:00+00:00"
     return {**base, "schedule_date": day, "repeats": repeats, "repeat_until": until, **extra}
 
 
@@ -47,10 +48,26 @@ def test_upcoming_excludes_today_and_other_kinds():
         item("2026-03-18", title="Today"),
         item("2026-03-25", title="Later"),
         item("2026-03-19", title="Walk club", kind="activity"),
-        item("2026-03-12", "weekly", title="Physio"),
+        item("2026-03-12", "weekly", title="Physio", kind="physiotherapy"),
     ]
     found = upcoming_appointments(items, date(2026, 3, 18))
     assert [(o.title, o.date) for o in found] == [("Physio", date(2026, 3, 19)), ("Later", date(2026, 3, 25))]
+
+
+def test_upcoming_shows_each_repeating_item_once():
+    items = [item("2026-03-01", "daily", title="Walk", kind="exercise"), item("2026-03-18", title="Only today")]
+    assert [(o.title, o.date) for o in upcoming(items, date(2026, 3, 18))] == [("Walk", date(2026, 3, 19))]
+
+
+def test_missed_items():
+    today = date(2026, 3, 18)
+    statuses = {(ID, "2026-03-16"): "done", (ID, "2026-03-15"): "skipped"}
+    daily = item("2026-01-01", "daily")
+    days = [o.date.day for o in missed([daily], today, statuses, "UTC")]
+    assert days == [17, 14, 13, 12, 11]  # not today, not the marked days, and only the last week
+    # Changed on the 16th: what was planned before then is not known.
+    changed = {**daily, "updated_at": "2026-03-16T09:00:00+00:00"}
+    assert [o.date.day for o in missed([changed], today, {}, "UTC")] == [17, 16]
 
 
 def test_age_changes_on_the_birthday():

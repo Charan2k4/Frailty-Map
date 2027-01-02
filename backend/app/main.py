@@ -25,7 +25,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(
         title="FrailtyMap API",
-        version="0.5.0",
+        version="1.0.0",
         description=(
             "Daily health records for older adults. Describes recorded answers only: "
             "it does not diagnose, score or predict medical conditions."

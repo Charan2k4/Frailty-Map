@@ -5,10 +5,8 @@ import pytest
 from app.services.analytics import (
     completion_trend,
     exercise_trends,
-    group_by_question,
     make_window,
     medication_trend,
-    notice_changes,
     question_trend,
 )
 from tests.factories import answer, choice, number
@@ -102,6 +100,14 @@ def test_long_periods_count_answers_instead_of_averaging_them():
     assert last.average is None
 
 
+def test_answers_are_shown_in_todays_wording():
+    """When an answer is renamed, older days count as the same answer, not as a second one."""
+    old = {**answer(BALANCE, ago(1), "steady"), "label": "Old wording"}
+    trend = question_trend(BALANCE, [old, answer(BALANCE, TODAY, "steady")], make_window("week", TODAY))
+    assert [v.label for v in trend.values[-2:]] == ["Steady", "Steady"]
+    assert [(a.label, a.days) for a in trend.summary.most_common] == [("Steady", 2)]
+
+
 def test_retired_answer_options_still_appear():
     old = {**answer(BALANCE, ago(1), "steady"), "value": "wobbly", "label": "Wobbly", "rank": 2}
     trend = question_trend(BALANCE, [old], make_window("week", TODAY))
@@ -153,13 +159,16 @@ def test_exercise_totals():
 # --- Medicines --------------------------------------------------------------
 
 
-def medicine(id_, times, start, end=None, name="Vitamin D"):
+def medicine(id_, times, start, end=None, name="Vitamin D", frequency="daily", weekdays=()):
     return {
         "id": id_,
         "name": name,
         "times": times,
         "start_date": start.isoformat(),
         "end_date": end and end.isoformat(),
+        "frequency": frequency,
+        "weekdays": list(weekdays),
+        "cycle_start": None,
     }
 
 
@@ -182,42 +191,16 @@ def test_changing_the_times_does_not_change_past_completion():
     assert [(m.name, m.taken, m.total) for m in t.by_medicine] == [("Vitamin D", 4, 5)]
 
 
+def test_only_the_days_a_medicine_is_taken_are_counted():
+    every_other = medication_trend(
+        [medicine("a", ["morning"], ago(6), frequency="alternate_days")], [], make_window("week", TODAY), TODAY
+    )
+    assert every_other.totals.not_recorded == 3  # 6, 4 and 2 days ago; today is still open
+    mondays = medicine("a", ["morning"], ago(20), frequency="weekdays", weekdays=[1])
+    assert medication_trend([mondays], [], make_window("week", TODAY), TODAY).totals.not_recorded == 1
+
+
 def test_no_medicines_means_no_values():
     t = medication_trend([], [], make_window("week", TODAY), TODAY)
     assert t.totals.total == 0
     assert t.values == [None] * 7
-
-
-# --- Changes noticed --------------------------------------------------------
-
-
-def changes(question, recent, usual):
-    records = [answer(question, ago(i), v) for i, v in enumerate(recent) if v is not None]
-    records += [answer(question, ago(7 + i), v) for i, v in enumerate(usual) if v is not None]
-    return notice_changes([question], group_by_question(records), TODAY)
-
-
-def test_a_lasting_change_is_noticed():
-    result = changes(BALANCE, ["help"] * 6, ["steady"] * 12)
-    [c] = result.changes
-    assert (c.usual, c.recent, c.different_days, c.recorded_days) == ("Steady", "Help", 6, 6)
-
-
-def test_one_unusual_day_is_not_a_change():
-    result = changes(BALANCE, ["stick"] + ["steady"] * 6, ["steady"] * 20)
-    assert (result.changes, result.checked) == ([], 1)
-
-
-@pytest.mark.parametrize(("recent", "usual"), [(4, 28), (7, 9)])
-def test_too_few_records_are_not_checked(recent, usual):
-    result = changes(BALANCE, ["stick"] * recent, ["steady"] * usual)
-    assert (result.changes, result.checked) == ([], 0)
-
-
-def test_answers_on_both_sides_of_usual_are_not_a_change():
-    assert changes(WATER, [2, 9, 2, 9, 2, 9], [5] * 14).changes == []
-
-
-def test_number_changes_describe_the_usual_amount():
-    [c] = changes(WATER, [3, 3, 2, 3, 4], [6, 7, 6, 6, 7, 6, 6, 6, 7, 6]).changes
-    assert (c.usual, c.recent) == ("About 6 glasses", "About 3 glasses")

@@ -4,16 +4,10 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 
 from app.api.deps import DbDep, TodayDep, UserDep
-from app.schemas.checkins import CheckinDay, CheckinOut, CheckinSave, QuestionnaireOut
+from app.schemas.checkins import CheckinDay, CheckinOut, CheckinSave
 from app.services import checkins as service
-from app.services.questionnaire import load_questionnaire
 
 router = APIRouter(tags=["Daily check-ins"])
-
-
-@router.get("/questionnaire", response_model=QuestionnaireOut)
-async def get_questionnaire(db: DbDep):
-    return await load_questionnaire(db)
 
 
 @router.get("/checkins", response_model=list[CheckinDay])

@@ -10,7 +10,7 @@ function question(key: string, extra: Partial<Question> = {}): Question {
     short_title: key,
     help_text: null,
     input_type: "single_choice",
-    options: [{ value: "a", label: "Answer A.", short_label: null, rank: 1 }],
+    options: [{ value: "a", label: "Answer A.", short_label: null, hint: null, rank: 1 }],
     min_value: null,
     max_value: null,
     unit: null,
@@ -56,5 +56,6 @@ describe("questionnaire", () => {
   it("labels answers", () => {
     expect(answerLabel(questions[0], "a")).toBe("Answer A.");
     expect(answerLabel(questions[3], 0)).toBe("0 times");
+    expect(answerLabel(questions[3], 1)).toBe("1 time");
   });
 });

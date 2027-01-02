@@ -13,9 +13,9 @@ router = APIRouter(prefix="/medications", tags=["Medicines"])
 
 
 @router.get("", response_model=list[MedicationOut])
-async def list_medications(user: UserDep, db: DbDep, today: TodayDep):
-    """Medicines currently on the list."""
-    return await service.list_medications(db, user.id, today)
+async def list_medications(user: UserDep, db: DbDep, today: TodayDep, stopped: bool = False):
+    """Medicines being taken or starting soon. With stopped=true, the ones that were stopped."""
+    return await service.list_medications(db, user.id, today, stopped)
 
 
 @router.post("", response_model=MedicationOut, status_code=201)
@@ -33,7 +33,7 @@ async def get_checklist(
 
 @router.patch("/{medication_id}", response_model=MedicationOut)
 async def update_medication(medication_id: UUID, changes: MedicationUpdate, user: UserDep, db: DbDep, today: TodayDep):
-    """New times apply from today. Earlier days keep the times they had."""
+    """New times or days apply from today. Earlier days keep what they had."""
     return await service.update_medication(db, user.id, medication_id, changes, today)
 
 
@@ -41,6 +41,12 @@ async def update_medication(medication_id: UUID, changes: MedicationUpdate, user
 async def stop_medication(medication_id: UUID, user: UserDep, db: DbDep, today: TodayDep):
     """Take a medicine off the list from today. Past records are kept."""
     await service.stop_medication(db, user.id, medication_id, today)
+
+
+@router.post("/{medication_id}/restart", response_model=MedicationOut, status_code=201)
+async def restart_medication(medication_id: UUID, user: UserDep, db: DbDep, today: TodayDep):
+    """Put a stopped medicine back on the list from today."""
+    return await service.restart_medication(db, user.id, medication_id, today)
 
 
 @router.put("/{medication_id}/doses/{day}/{time_slot}", response_model=ChecklistOut)

@@ -9,6 +9,7 @@ BALANCE = choice("balance", ["stick", "steady"], show_when={"question": "walk", 
 STICK = choice("stick_type", ["cane", "frame"], required=False, show_when={"question": "balance", "in": ["stick"]})
 WAKINGS = number("wakings", 0, 15)
 REASON = choice("reason", ["noise", "pain"], required=False, show_when={"question": "wakings", "min": 1})
+NOTE = number("note", 0, 20, required=False).model_copy(update={"input_type": "text", "min_value": None})
 QUESTIONS = [WALK, BALANCE, STICK, WAKINGS, REASON]
 
 
@@ -39,6 +40,14 @@ def test_changing_an_answer_removes_answers_that_no_longer_apply():
 def test_null_clears_an_answer():
     kept, removed = merge_answers(QUESTIONS, {"wakings": 2}, {"wakings": None})
     assert (kept, removed) == ({}, ["wakings"])
+
+
+def test_text_answers_are_trimmed_limited_and_cleared_when_empty():
+    questions = [*QUESTIONS, NOTE]
+    assert merge_answers(questions, {}, {"note": "  Tea with Asha "})[0] == {"note": "Tea with Asha"}
+    assert merge_answers(questions, {"note": "Tea"}, {"note": "   "}) == ({}, ["note"])
+    with pytest.raises(Invalid):
+        merge_answers(questions, {}, {"note": "x" * 21})
 
 
 def test_answers_to_retired_questions_are_left_alone():

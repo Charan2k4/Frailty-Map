@@ -56,7 +56,7 @@ async def test_medicine_checklist(person, today, days_ago):
 
     assert (await person.call("PUT", f"{doses}/evening", json={"status": "taken"})).status_code == 422
     yesterday = f"/medications/{medicine['id']}/doses/{days_ago(1)}/morning"
-    assert (await person.call("PUT", yesterday, json={"status": "taken"})).status_code == 404
+    assert (await person.call("PUT", yesterday, json={"status": "taken"})).status_code == 422
 
 
 async def test_changing_times_keeps_past_records(make_person, today, days_ago):
@@ -87,3 +87,47 @@ async def test_changing_times_keeps_past_records(make_person, today, days_ago):
     await user.ok("DELETE", f"/medications/{new['id']}")
     assert await user.ok("GET", "/medications") == []
     assert (await user.ok("GET", f"/medications/checklist?date={days_ago(1)}"))["taken"] == 1
+
+
+async def test_medicine_timetable_stop_and_restart(make_person, today, days_ago):
+    user = await make_person()
+    tomorrow, weekday = str(days_ago(-1)), today.isoweekday()
+    item = {"name": "Iron", "times": ["morning"], "reminder_times": {"morning": "08:30"}}
+
+    # A medicine that starts tomorrow is on the list, but not on today's checklist.
+    later = await user.ok("POST", "/medications", json={**item, "start_date": tomorrow, "end_date": str(days_ago(-9))})
+    assert (later["status"], later["frequency"]) == ("upcoming", "daily")
+    assert (await user.ok("GET", "/medications/checklist"))["total"] == 0
+    assert (await user.ok("GET", f"/medications/checklist?date={tomorrow}"))["doses"][0]["reminder_time"] == "08:30:00"
+
+    # Only on some days of the week.
+    chosen = await user.ok(
+        "POST", "/medications", json={**item, "name": "D3", "frequency": "weekdays", "weekdays": [weekday]}
+    )
+    assert [d["name"] for d in (await user.ok("GET", "/medications/checklist"))["doses"]] == ["D3"]
+    other_day = weekday % 7 + 1
+    moved = await user.ok("PATCH", f"/medications/{chosen['id']}", json={"weekdays": [other_day]})
+    assert moved["weekdays"] == [other_day]
+    assert (await user.ok("GET", "/medications/checklist"))["total"] == 0
+
+    # Stopping keeps it in the list of stopped medicines, and it can be started again.
+    row = {"user_id": user.id, "name": "Folic acid", "times": ["night"], "start_date": str(days_ago(5))}
+    old = (await user.rest("POST", "medications", json=row)).json()[0]["id"]
+    await user.ok("DELETE", f"/medications/{old}")
+    assert [m["name"] for m in await user.ok("GET", "/medications?stopped=true")] == ["Folic acid"]
+    again = await user.ok("POST", f"/medications/{old}/restart")
+    assert (again["status"], again["start_date"], again["times"]) == ("active", str(today), ["night"])
+    assert await user.ok("GET", "/medications?stopped=true") == []
+    assert (await user.call("POST", f"/medications/{old}/restart")).status_code == 422
+
+    for bad in (
+        {"start_date": str(days_ago(1))},
+        {"end_date": str(days_ago(1))},
+        {"frequency": "weekdays"},
+        {"frequency": "weekdays", "weekdays": [8]},
+        {"frequency": "hourly"},
+        {"reminder_times": {"morning": "25:00"}},
+        {"name": ""},
+    ):
+        assert (await user.call("POST", "/medications", json={**item, **bad})).status_code == 422, bad
+    assert (await user.call("PATCH", f"/medications/{again['id']}", json={"times": None})).status_code == 422

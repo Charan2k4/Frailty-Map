@@ -16,7 +16,8 @@ async def test_new_account_shows_nothing_rather_than_zeros(other):
     for period in ("week", "month", "six_months", "year"):
         trends = await other.ok("GET", f"/analytics/trends?period={period}")
         assert trends["completion"]["counted_days"] == 0
-        assert trends["noticed"] == {**trends["noticed"], "changes": [], "checked": 0}
+        assert trends["attention"]["alerts"] == []
+        assert {c["status"] for c in trends["attention"]["checks"]} == {"insufficient"}
         for q in trends["questions"]:
             assert set(map(str, q["values"])) == {"None"}
             assert (q["summary"]["average"], q["comparison"]) == (None, None)
@@ -41,10 +42,17 @@ async def test_trends_follow_the_recorded_days(person, days_ago):
     assert q["hydration_glasses"]["comparison"].startswith("Lower than the period before")
     assert "appetite_reason" not in q
 
-    noticed = {c["key"]: c for c in week["noticed"]["changes"]}
-    assert set(noticed) == {"mobility_balance", "hydration_glasses"}
-    assert noticed["mobility_balance"]["usual"] == "Completely independent and steady."
-    assert noticed["mobility_balance"]["recent"] == "Needed a walker or stick."
+    alerts = {a["rule_key"]: a for a in week["attention"]["alerts"]}
+    assert set(alerts) == {"balance", "water"}
+    assert (alerts["balance"]["usual_text"], alerts["balance"]["recent_text"]) == (
+        "Completely independent and steady.",
+        "Needed a walker or stick.",
+    )
+    assert (alerts["water"]["usual_text"], alerts["water"]["recent_text"]) == ("About 7 glasses", "About 4 glasses")
+    assert (alerts["water"]["matching_days"], alerts["water"]["recorded_days"]) == (5, 5)
+    checks = {c["key"]: c["status"] for c in week["attention"]["checks"]}
+    assert (checks["balance"], checks["walking"], checks["sleep"]) == ("attention", "steady", "steady")
+    assert week["attention"]["pending_validation"] is True
 
     month = await person.ok("GET", "/analytics/trends?period=month")
     assert month["completion"]["completed"] == 28
@@ -62,7 +70,7 @@ async def test_trends_follow_the_recorded_days(person, days_ago):
 async def test_a_full_year_is_not_cut_short(make_person, days_ago):
     """More answers than the REST row limit (1000) must all be counted."""
     user = await make_person()
-    days = list(range(0, 400, 4))
+    days = list(range(0, 440, 4))
     for i in range(0, len(days), 10):
         await asyncio.gather(*(user.record_past_day(days_ago(n), REQUIRED_ANSWERS) for n in days[i : i + 10]))
     year = await user.ok("GET", "/analytics/trends?period=year")

@@ -25,6 +25,11 @@ class NotFound(AppError):
         super().__init__(404, "not_found", message)
 
 
+class Forbidden(AppError):
+    def __init__(self, message: str = "You do not have access to that.") -> None:
+        super().__init__(403, "forbidden", message)
+
+
 class Unauthorized(AppError):
     def __init__(self, message: str = "Please sign in again.") -> None:
         super().__init__(401, "unauthorized", message)
@@ -46,7 +51,7 @@ def _from_database(exc: APIError) -> AppError:
     if code.startswith("PGRST30"):  # expired or invalid token
         return Unauthorized()
     if code == "42501":
-        return AppError(403, "forbidden", "You do not have access to that.")
+        return Forbidden()
     if code in ("P0002", "PGRST116"):
         return NotFound()
     if code == "23505":

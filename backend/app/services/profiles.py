@@ -1,18 +1,28 @@
-"""Profile details, and the user's own idea of "today"."""
+"""Profile details, preferences, and each person's own idea of "today"."""
 
 import time
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from app.core.database import Database
 from app.core.errors import NotFound
 from app.core.security import CurrentUser
-from app.schemas.profile import ProfileOut, ProfileUpdate
+from app.schemas.profile import ProfileOut, ProfileUpdate, TextSize
 from app.utils.dates import today_in
 
-TIMEZONE_CACHE_SECONDS = 60
-_timezones: dict[UUID, tuple[float, str]] = {}
+ACCOUNT_CACHE_SECONDS = 60
+
+
+class Account(NamedTuple):
+    """The two facts nearly every request needs. Kept briefly in memory to save a query."""
+
+    read_at: float
+    timezone: str
+    role: str
+
+
+_accounts: dict[UUID, Account] = {}
 
 
 def age_on(day: date, born: date | None) -> int | None:
@@ -25,18 +35,22 @@ async def fetch_profile(db: Database, user_id: UUID) -> dict[str, Any]:
     rows = (await db.table("profiles").select("*").eq("id", str(user_id)).execute()).data
     if not rows:
         raise NotFound("We could not find your profile.")
-    _timezones[user_id] = (time.monotonic(), rows[0]["timezone"])
+    if len(_accounts) > 10_000:
+        _accounts.clear()
+    _accounts[user_id] = Account(time.monotonic(), rows[0]["timezone"], rows[0]["role"])
     return rows[0]
 
 
+async def account_for(db: Database, user_id: UUID) -> Account:
+    cached = _accounts.get(user_id)
+    if not cached or time.monotonic() - cached.read_at > ACCOUNT_CACHE_SECONDS:
+        await fetch_profile(db, user_id)
+    return _accounts[user_id]
+
+
 async def today_for(db: Database, user_id: UUID) -> date:
-    """Today where the user lives. The time zone is cached briefly to save a query."""
-    cached = _timezones.get(user_id)
-    if cached and time.monotonic() - cached[0] < TIMEZONE_CACHE_SECONDS:
-        return today_in(cached[1])
-    if len(_timezones) > 10_000:
-        _timezones.clear()
-    return today_in((await fetch_profile(db, user_id))["timezone"])
+    """Today where that person lives."""
+    return today_in((await account_for(db, user_id)).timezone)
 
 
 def to_profile(row: dict[str, Any], user: CurrentUser) -> ProfileOut:
@@ -54,5 +68,15 @@ async def update_profile(db: Database, user: CurrentUser, changes: ProfileUpdate
         rows = (await db.table("profiles").update(values).eq("id", str(user.id)).execute()).data
         if not rows:
             raise NotFound("We could not find your profile.")
-        _timezones.pop(user.id, None)
+        _accounts.pop(user.id, None)
     return await get_profile(db, user)
+
+
+async def get_text_size(db: Database, user_id: UUID) -> TextSize | None:
+    rows = (await db.table("user_preferences").select("text_size").eq("user_id", str(user_id)).execute()).data
+    return rows[0]["text_size"] if rows else None
+
+
+async def set_text_size(db: Database, user_id: UUID, text_size: TextSize) -> None:
+    values = {"user_id": str(user_id), "text_size": text_size}
+    await db.table("user_preferences").upsert(values, on_conflict="user_id").execute()

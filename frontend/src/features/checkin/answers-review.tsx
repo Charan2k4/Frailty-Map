@@ -32,7 +32,7 @@ export function AnswersReview({
         {rows.map((row) => (
           <div key={row.key} className="py-3">
             <dt className="text-muted">{row.question}</dt>
-            <dd className="text-lg font-semibold">
+            <dd className="text-lg font-semibold break-words whitespace-pre-line">
               {row.answer ?? (
                 <span className={row.required ? "text-danger" : "font-normal text-muted"}>
                   {row.required ? "Still to answer" : "Skipped"}

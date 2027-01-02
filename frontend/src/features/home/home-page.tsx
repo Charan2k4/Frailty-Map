@@ -2,28 +2,27 @@
 
 import {
   CalendarDays,
-  Check,
   CircleCheck,
   ClipboardCheck,
-  Dumbbell,
+  FlaskConical,
+  HandHeart,
   History,
-  Minus,
-  Pill,
   Stethoscope,
   TrendingUp,
+  UserRoundCheck,
 } from "lucide-react";
 import Link from "next/link";
 import { LinkButton } from "@/components/ui/button";
 import { Card, PageHeader } from "@/components/ui/card";
 import { QueryView } from "@/components/ui/feedback";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import { SectionIcon } from "@/features/checkin/section-icon";
-import { MedicineChecklist } from "@/features/medicines/medicine-checklist";
-import { useHome } from "@/hooks/queries";
-import { cx } from "@/lib/cx";
-import { formatDate, formatTime, relativeDay } from "@/lib/dates";
+import { TestDetails } from "@/features/schedule/medical-tests";
+import { OccurrenceList } from "@/features/schedule/occurrence-list";
+import { useHome, useNotifications } from "@/hooks/queries";
+import { formatDate, relativeDay } from "@/lib/dates";
 import { summaryText } from "@/lib/summaries";
-import type { Home, Occurrence, WeekDay } from "@/types/api";
+import type { Home } from "@/types/api";
+import { ExerciseCard, MedicineCard, WeekCard } from "./day-cards";
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -43,25 +42,34 @@ export function HomePage() {
               {formatDate(data.today, "full")}
             </PageHeader>
             <div className="space-y-5">
+              <AccessRequests />
               <CheckinCard home={data} />
-              <WeekCard home={data} />
+              <ThisWeek home={data} />
               {/* Columns fill evenly however many medicines there are. */}
               <div className="gap-5 md:columns-2 [&>*]:mb-5 [&>*]:break-inside-avoid [&>*:last-child]:mb-0">
-                <MedicineCard home={data} />
-                <ExerciseCard home={data} />
+                <MedicineCard medication={data.medication}>
+                  <Empty text="No medicines on your list for today." href="/profile#medicines" action="Add a medicine" />
+                </MedicineCard>
+                <ExerciseCard exercises={data.exercises}>
+                  <LinkButton variant="secondary" className="mt-4" href="/exercises">
+                    Open my exercises
+                  </LinkButton>
+                </ExerciseCard>
                 <ScheduleCard home={data} />
                 <AppointmentsCard home={data} />
+                {data.tests.length > 0 && <TestsCard home={data} />}
               </div>
               <GlanceCard home={data} />
-              <nav aria-label="More" className="grid gap-3 sm:grid-cols-3">
-                <LinkButton variant="secondary" href="/exercises">
-                  <Dumbbell aria-hidden className="size-6" /> My exercises
-                </LinkButton>
-                <LinkButton variant="secondary" href="/trends">
-                  <TrendingUp aria-hidden className="size-6" /> Health trends
-                </LinkButton>
+              {/* On wide screens the menu has My schedule and My caregivers. On phones it has no room for them. */}
+              <nav aria-label="More" className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
                 <LinkButton variant="secondary" href="/history">
                   <History aria-hidden className="size-6" /> Past check-ins
+                </LinkButton>
+                <LinkButton variant="secondary" className="lg:hidden" href="/schedule">
+                  <CalendarDays aria-hidden className="size-6" /> My schedule
+                </LinkButton>
+                <LinkButton variant="secondary" className="lg:hidden" href="/caregivers">
+                  <UserRoundCheck aria-hidden className="size-6" /> My caregivers
                 </LinkButton>
               </nav>
             </div>
@@ -106,133 +114,17 @@ function CheckinCard({ home }: { home: Home }) {
   );
 }
 
-function dayState(day: WeekDay): { text: string; mark: React.ReactNode; className: string } {
-  if (day.status === "completed") {
-    return { text: "done", mark: <Check className="size-5 sm:size-6" strokeWidth={3} />, className: "border-good bg-good text-white" };
-  }
-  if (day.status === "in_progress") {
-    return { text: "started, not finished", mark: <Minus className="size-5 sm:size-6" strokeWidth={3} />, className: "border-notice bg-notice-soft text-notice" };
-  }
-  if (day.is_future || day.before_joining) return { text: "", mark: null, className: "border-line bg-page" };
-  if (day.is_today) return { text: "not done yet", mark: null, className: "border-primary bg-surface" };
-  return { text: "missed", mark: null, className: "border-control border-dashed bg-surface" };
-}
-
-function WeekCard({ home }: { home: Home }) {
-  const { days, completed, days_so_far } = home.week;
+function ThisWeek({ home }: { home: Home }) {
   // The most recent unfinished day that can still be filled in.
-  const catchUp = days.findLast((d) => d.editable && !d.is_today && !d.before_joining && d.status !== "completed");
+  const catchUp = home.week.days.findLast((d) => d.editable && !d.is_today && !d.before_joining && d.status !== "completed");
   return (
-    <Card title="This week" icon={CalendarDays} aside={<span className="text-lg text-muted">Check-ins</span>}>
-      <p className="mb-3 text-lg">
-        <strong>
-          {completed} of {days_so_far}
-        </strong>{" "}
-        {days_so_far === 1 ? "day" : "days"} done so far
-      </p>
-      <ol className="grid grid-cols-7 gap-1 sm:gap-2">
-        {days.map((day) => {
-          const state = dayState(day);
-          return (
-            <li key={day.date} className="flex flex-col items-center gap-1">
-              <span aria-hidden className={cx("text-sm sm:text-base", day.is_today ? "font-bold" : "text-muted")}>
-                {formatDate(day.date, "weekday")}
-              </span>
-              <span aria-hidden className={cx("flex size-8 items-center justify-center rounded-full border-2 sm:size-12", state.className)}>
-                {state.mark}
-              </span>
-              <span className="sr-only">
-                {formatDate(day.date)}
-                {state.text && `: ${state.text}`}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
+    <WeekCard week={home.week}>
       {catchUp && (
         <LinkButton variant="quiet" className="mt-3" href={`/check-in?date=${catchUp.date}`}>
           {catchUp.status === "in_progress" ? "Finish" : "Fill in"} {relativeDay(catchUp.date, home.today)}
         </LinkButton>
       )}
-    </Card>
-  );
-}
-
-function MedicineCard({ home }: { home: Home }) {
-  const { medication } = home;
-  return (
-    <Card
-      title="Medicines today"
-      icon={Pill}
-      aside={
-        medication.total > 0 && (
-          <span className="text-lg font-semibold">
-            {medication.taken} of {medication.total} taken
-          </span>
-        )
-      }
-    >
-      {medication.total > 0 ? (
-        <MedicineChecklist checklist={medication} />
-      ) : (
-        <Empty text="No medicines on your list for today." href="/profile#medicines" action="Add a medicine" />
-      )}
-    </Card>
-  );
-}
-
-function ExerciseCard({ home }: { home: Home }) {
-  const done = home.exercises.filter((e) => e.completed).length;
-  return (
-    <Card
-      title="Exercises today"
-      icon={Dumbbell}
-      aside={
-        <span className="text-lg font-semibold">
-          {done} of {home.exercises.length} done
-        </span>
-      }
-    >
-      <ProgressBar value={done} max={home.exercises.length} label="Exercises done today" />
-      <ul className="my-4 space-y-2 text-lg">
-        {home.exercises.map((e) => (
-          <li key={e.exercise_id} className="flex items-center gap-3">
-            <span
-              aria-hidden
-              className={cx(
-                "flex size-7 shrink-0 items-center justify-center rounded-full border-2",
-                e.completed ? "border-good bg-good text-white" : "border-control",
-              )}
-            >
-              {e.completed && <Check className="size-4" strokeWidth={4} />}
-            </span>
-            <span>
-              {e.name}
-              {e.repetitions !== null && <span className="text-muted"> ({e.repetitions} times)</span>}
-              <span className="sr-only">{e.completed ? ": done" : ": not done yet"}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
-      <LinkButton variant="secondary" href="/exercises">
-        Open my exercises
-      </LinkButton>
-    </Card>
-  );
-}
-
-function OccurrenceList({ items, today }: { items: Occurrence[]; today?: string }) {
-  return (
-    <ul className="mb-3 divide-y divide-line">
-      {items.map((o) => (
-        <li key={o.schedule_id} className="py-2">
-          <p className="text-lg font-bold">{o.title}</p>
-          <p className="text-lg text-muted">
-            {[today && relativeDay(o.date, today), o.start_time && formatTime(o.start_time), o.location].filter(Boolean).join(", ") || "Any time"}
-          </p>
-        </li>
-      ))}
-    </ul>
+    </WeekCard>
   );
 }
 
@@ -241,8 +133,8 @@ function ScheduleCard({ home }: { home: Home }) {
     <Card title="Today’s schedule" icon={CalendarDays}>
       {home.schedule_today.length > 0 ? (
         <>
-          <OccurrenceList items={home.schedule_today} />
-          <LinkButton variant="quiet" href="/schedule">
+          <OccurrenceList items={home.schedule_today} today={home.today} />
+          <LinkButton variant="quiet" className="mt-2" href="/schedule">
             Open my schedule
           </LinkButton>
         </>
@@ -258,8 +150,8 @@ function AppointmentsCard({ home }: { home: Home }) {
     <Card title="Upcoming appointments" icon={Stethoscope}>
       {home.upcoming_appointments.length > 0 ? (
         <>
-          <OccurrenceList items={home.upcoming_appointments} today={home.today} />
-          <LinkButton variant="quiet" href="/schedule">
+          <OccurrenceList items={home.upcoming_appointments} today={home.today} showDay />
+          <LinkButton variant="quiet" className="mt-2" href="/schedule">
             See all
           </LinkButton>
         </>
@@ -268,6 +160,41 @@ function AppointmentsCard({ home }: { home: Home }) {
       )}
     </Card>
   );
+}
+
+function TestsCard({ home }: { home: Home }) {
+  return (
+    <Card title="Medical tests" icon={FlaskConical}>
+      <ul className="space-y-3">
+        {home.tests.map((test) => (
+          <li key={test.id} className="rounded-xl border-2 border-line p-3">
+            <TestDetails test={test} today={home.today} />
+          </li>
+        ))}
+      </ul>
+      <LinkButton variant="quiet" className="mt-2" href="/schedule">
+        Mark a test as done
+      </LinkButton>
+    </Card>
+  );
+}
+
+/** Somebody is waiting for an answer, so it goes at the top of the page. */
+function AccessRequests() {
+  const { data } = useNotifications();
+  const requests = data?.items.filter((n) => n.kind === "access" && n.status === "active") ?? [];
+  return requests.map((request) => (
+    <section key={request.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border-2 border-primary bg-primary-soft p-4 sm:p-6">
+      <div className="flex min-w-0 flex-1 basis-64 items-center gap-3">
+        <HandHeart aria-hidden className="size-10 shrink-0 text-primary" />
+        <div>
+          <h2 className="text-xl font-bold">{request.title}</h2>
+          <p className="text-lg">{request.body}</p>
+        </div>
+      </div>
+      <LinkButton href="/caregivers">Answer</LinkButton>
+    </section>
+  ));
 }
 
 function GlanceCard({ home }: { home: Home }) {

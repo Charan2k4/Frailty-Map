@@ -1,0 +1,22 @@
+# Render Blueprint for the API. Nothing is deployed until somebody creates the Blueprint in Render.
+# Full steps: docs/DEPLOYMENT.md
+services:
+  - type: web
+    name: frailtymap-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: "off" # deploy by hand, after the migrations have been applied
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      # Entered by hand in the Render dashboard. Never write the values here.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false

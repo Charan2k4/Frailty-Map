@@ -1,8 +1,8 @@
 """Create, read, update and delete for simple per-user tables.
 
-Row Level Security already limits every query to the signed-in user. The explicit
-user_id filter is a second safeguard, and is what Checkpoint 6 will vary when a
-caregiver looks at someone else's records.
+Row Level Security already limits every query to what the signed-in user may reach.
+The explicit user_id is a second safeguard, and says WHOSE records are meant when a
+caregiver looks at someone else's.
 """
 
 from typing import Any
@@ -29,7 +29,10 @@ class OwnedRecords:
         return (await db.table(self.table).upsert(values, on_conflict="id").execute()).data[0]
 
     async def replace(self, db: Database, user_id: UUID, item_id: UUID, item: BaseModel) -> dict[str, Any]:
-        query = db.table(self.table).update(item.model_dump(mode="json"))
+        return await self.change(db, user_id, item_id, item.model_dump(mode="json"))
+
+    async def change(self, db: Database, user_id: UUID, item_id: UUID, values: dict[str, Any]) -> dict[str, Any]:
+        query = db.table(self.table).update(values)
         rows = (await query.eq("id", str(item_id)).eq("user_id", str(user_id)).execute()).data
         if not rows:
             raise NotFound()
@@ -45,3 +48,4 @@ emergency_contacts = OwnedRecords("emergency_contacts")
 medical_conditions = OwnedRecords("medical_conditions")
 medical_history = OwnedRecords("medical_history", order_by="event_date", descending=True)
 schedules = OwnedRecords("schedules", order_by="schedule_date")
+medical_tests = OwnedRecords("medical_tests", order_by="next_due_on")

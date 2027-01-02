@@ -21,6 +21,17 @@ export interface Profile {
   timezone: string;
 }
 
+export type TextSize = "small" | "medium" | "large";
+
+/** Who is signed in. */
+export interface Session {
+  profile: Profile;
+  /** null until the person has chosen a size. */
+  text_size: TextSize | null;
+  /** How many people have given this account access to their records. */
+  cares_for: number;
+}
+
 export interface EmergencyContact {
   id: Uuid;
   name: string;
@@ -50,6 +61,7 @@ export interface AnswerOption {
   value: string;
   label: string;
   short_label: string | null;
+  hint: string | null;
   rank: number | null;
 }
 
@@ -59,9 +71,10 @@ export interface Question {
   question_text: string;
   short_title: string;
   help_text: string | null;
-  input_type: "single_choice" | "number";
+  input_type: "single_choice" | "number" | "text";
   options: AnswerOption[];
   min_value: number | null;
+  /** For a text question, the most characters allowed. */
   max_value: number | null;
   unit: string | null;
   is_required: boolean;
@@ -120,14 +133,22 @@ export interface CheckinDay {
 // Medicines ---------------------------------------------------------------------
 export type TimeSlot = "morning" | "afternoon" | "evening" | "night";
 
+export type Frequency = "daily" | "alternate_days" | "weekdays";
+export type ReminderTimes = Partial<Record<TimeSlot, string>>;
+
 export interface Medication {
   id: Uuid;
   name: string;
   dosage: string | null;
   instructions: string | null;
   times: TimeSlot[];
+  reminder_times: ReminderTimes;
+  frequency: Frequency;
+  /** 1 = Monday ... 7 = Sunday */
+  weekdays: number[];
   start_date: IsoDate;
   end_date: IsoDate | null;
+  status: "active" | "upcoming" | "stopped";
 }
 
 export type DoseStatus = "taken" | "skipped";
@@ -138,6 +159,7 @@ export interface Dose {
   dosage: string | null;
   instructions: string | null;
   time_slot: TimeSlot;
+  reminder_time: string | null;
   status: DoseStatus | null;
 }
 
@@ -179,7 +201,7 @@ export interface ExerciseLibrary {
 }
 
 // Schedule --------------------------------------------------------------------------
-export type ScheduleKind = "appointment" | "exercise" | "activity" | "other";
+export type ScheduleKind = "appointment" | "physiotherapy" | "exercise" | "activity" | "other";
 export type Repeats = "none" | "daily" | "weekly";
 
 export interface ScheduleItem {
@@ -203,6 +225,97 @@ export interface Occurrence {
   title: string;
   location: string | null;
   notes: string | null;
+  /** null = nothing recorded */
+  status: DayStatus | null;
+}
+
+export type DayStatus = "done" | "skipped";
+
+export interface MedicalTest {
+  id: Uuid;
+  name: string;
+  last_completed_on: IsoDate | null;
+  next_due_on: IsoDate | null;
+  instructions: string | null;
+  status: "overdue" | "due_soon" | "upcoming" | "completed" | "no_date";
+}
+
+export interface Plan {
+  date: IsoDate;
+  today: Occurrence[];
+  upcoming: Occurrence[];
+  missed: Occurrence[];
+  medicines: Checklist | null;
+  tests: MedicalTest[];
+}
+
+// Needs attention -----------------------------------------------------------------------
+export interface HealthAlert {
+  id: Uuid;
+  rule_key: string;
+  question_key: string;
+  section_key: string;
+  title: string;
+  message: string;
+  /** Worded for a caregiver. */
+  suggestion: string;
+  /** The same, worded for the person themselves. */
+  own_suggestion: string;
+  reason: "change" | "level";
+  usual_text: string | null;
+  recent_text: string;
+  matching_days: number;
+  recorded_days: number;
+  observed_from: IsoDate;
+  observed_to: IsoDate;
+  status: "open" | "acknowledged" | "resolved";
+  created_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  resolution: "reviewed" | "back_to_usual" | null;
+  reviewed_by_name: string | null;
+  note: string | null;
+}
+
+export interface IndicatorCheck {
+  key: string;
+  question_key: string;
+  section_key: string;
+  title: string;
+  status: "insufficient" | "steady" | "attention" | "reviewed";
+  recorded_days: number;
+  needed_days: number;
+  recent_days: number;
+  usual_recorded_days: number | null;
+  usual_needed_days: number | null;
+  usual_days: number | null;
+}
+
+export interface Attention {
+  alerts: HealthAlert[];
+  checks: IndicatorCheck[];
+  pending_validation: boolean;
+}
+
+// Notifications ---------------------------------------------------------------------------
+export interface Notification {
+  id: Uuid;
+  kind: "medicine" | "schedule" | "medical_test" | "checkin" | "health_alert" | "access";
+  title: string;
+  body: string | null;
+  link: string | null;
+  status: "active" | "done" | "expired" | "info";
+  subject_user_id: Uuid | null;
+  due_on: IsoDate | null;
+  created_at: string;
+  read_at: string | null;
+  completed_at: string | null;
+  can_complete: boolean;
+}
+
+export interface Notifications {
+  unread: number;
+  items: Notification[];
 }
 
 // Analytics ----------------------------------------------------------------------------
@@ -280,16 +393,6 @@ export interface MedicationTrend {
   values: (DoseCounts | null)[];
 }
 
-export interface NoticedChange {
-  key: string;
-  section_key: string;
-  short_title: string;
-  usual: string;
-  recent: string;
-  different_days: number;
-  recorded_days: number;
-}
-
 export interface Trends {
   period: Period;
   bucket_size: BucketSize;
@@ -304,7 +407,7 @@ export interface Trends {
   questions: QuestionTrend[];
   exercises: ExerciseTrend[];
   medication: MedicationTrend;
-  noticed: { changes: NoticedChange[]; checked: number; rule: string };
+  attention: Attention;
 }
 
 export interface WeekDay {
@@ -316,17 +419,132 @@ export interface WeekDay {
   editable: boolean;
 }
 
+export interface Week {
+  days: WeekDay[];
+  completed: number;
+  days_so_far: number;
+}
+
+export interface HomeExercise {
+  exercise_id: Uuid;
+  name: string;
+  completed: boolean;
+  repetitions: number | null;
+}
+
 export interface Home {
   today: IsoDate;
   full_name: string;
   timezone: string;
   checkin_status: CheckinStatus;
   checkin_progress: CheckinProgress;
-  week: { days: WeekDay[]; completed: number; days_so_far: number };
+  week: Week;
   medication: Checklist;
-  exercises: { exercise_id: Uuid; name: string; completed: boolean; repetitions: number | null }[];
+  exercises: HomeExercise[];
   schedule_today: Occurrence[];
   upcoming_appointments: Occurrence[];
+  /** Medical tests that are due soon or overdue. */
+  tests: MedicalTest[];
   glance: QuestionTrend[];
   glance_days: Bucket[];
+}
+
+// Caregivers ------------------------------------------------------------------------------
+export interface Sharing {
+  share_checkins: boolean;
+  share_medicines: boolean;
+  share_schedule: boolean;
+  share_medical: boolean;
+  can_manage_schedule: boolean;
+}
+
+export interface AccessRequest {
+  id: Uuid;
+  caregiver_name: string;
+  caregiver_email: string | null;
+  relationship: string | null;
+  created_at: string;
+}
+
+export interface Caregiver {
+  id: Uuid;
+  caregiver_name: string;
+  caregiver_email: string | null;
+  relationship: string | null;
+  approved_at: string;
+  sharing: Sharing;
+}
+
+export interface Caregivers {
+  invitation: { expires_at: string } | null;
+  requests: AccessRequest[];
+  caregivers: Caregiver[];
+}
+
+export interface Invitation {
+  code: string;
+  expires_at: string;
+}
+
+/** Somebody this account may look after. */
+export interface CarePerson {
+  id: Uuid;
+  full_name: string;
+  relationship: string | null;
+  phone: string | null;
+  age: number | null;
+  approved_at: string;
+  sharing: Sharing;
+  today: IsoDate;
+  checkin_status: CheckinStatus | null;
+  last_checkin: IsoDate | null;
+  days_since_checkin: number | null;
+  is_recent: boolean;
+  attention_count: number;
+}
+
+export interface MyRequest {
+  id: Uuid;
+  status: "pending" | "approved" | "rejected" | "withdrawn";
+  created_at: string;
+  decided_at: string | null;
+}
+
+export interface CarePeople {
+  people: CarePerson[];
+  requests: MyRequest[];
+}
+
+export interface Prompt {
+  kind: "checkin" | "medicine" | "help" | "health" | "company" | "appointment" | "test";
+  title: string;
+  detail: string;
+}
+
+/** null means "not shared", which is different from an empty list. */
+export interface CareOverview {
+  person: CarePerson;
+  prompts: Prompt[];
+  message: RecordedAnswer | null;
+  message_date: IsoDate | null;
+  checkin_progress: CheckinProgress | null;
+  week: Week | null;
+  exercises: HomeExercise[] | null;
+  medication: Checklist | null;
+  schedule_today: Occurrence[] | null;
+  upcoming_appointments: Occurrence[] | null;
+  tests: MedicalTest[] | null;
+  alerts: HealthAlert[] | null;
+}
+
+export interface CareDay {
+  checkin: Checkin;
+  exercises: (ExerciseLog & { name: string })[];
+  medication: Checklist | null;
+}
+
+export interface MedicalDetails {
+  conditions: MedicalCondition[];
+  history: MedicalHistoryItem[];
+  emergency_contacts: EmergencyContact[];
 }

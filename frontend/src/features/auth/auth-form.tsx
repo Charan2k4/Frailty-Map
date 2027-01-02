@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Alert } from "@/components/ui/feedback";
-import { Field } from "@/components/ui/field";
+import { Field, RadioCard } from "@/components/ui/field";
 import { browserTimezone } from "@/lib/dates";
 import { supabase } from "@/lib/supabase";
 
@@ -38,6 +38,7 @@ const callbackUrl = () => `${window.location.origin}/auth/callback`;
 
 export function AuthForm({ mode, notice }: { mode: "login" | "register"; notice?: string }) {
   const registering = mode === "register";
+  const [role, setRole] = useState<"elderly" | "caregiver">("elderly");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -56,7 +57,7 @@ export function AuthForm({ mode, notice }: { mode: "login" | "register"; notice?
           password,
           options: {
             emailRedirectTo: callbackUrl(),
-            data: { full_name: name.trim(), timezone: browserTimezone() },
+            data: { full_name: name.trim(), timezone: browserTimezone(), role },
           },
         })
       : await supabase().auth.signInWithPassword({ email: address, password });
@@ -96,7 +97,7 @@ export function AuthForm({ mode, notice }: { mode: "login" | "register"; notice?
           it and press the link to finish.
         </p>
         <p className="text-lg text-muted">Nothing there? Look in your junk folder, or you may already have an account.</p>
-        <Link className="block text-lg font-semibold text-primary underline underline-offset-4" href="/login" onClick={() => setSentTo(null)}>
+        <Link className="flex min-h-12 items-center text-lg font-semibold text-primary underline underline-offset-4" href="/login" onClick={() => setSentTo(null)}>
           Go to sign in
         </Link>
       </div>
@@ -114,6 +115,27 @@ export function AuthForm({ mode, notice }: { mode: "login" | "register"; notice?
       <h1 className="text-3xl font-bold">{registering ? "Create your account" : "Sign in"}</h1>
       {notice && Object.hasOwn(notices, notice) && !error && <Alert tone={notice === "confirmed" ? "good" : "notice"}>{notices[notice]}</Alert>}
 
+      {registering && (
+        <fieldset>
+          <legend className="mb-1 text-lg font-semibold">Who is this account for?</legend>
+          <div className="grid gap-2">
+            <RadioCard
+              name="role"
+              label="For me"
+              hint="I will answer the daily check-in."
+              checked={role === "elderly"}
+              onChange={() => setRole("elderly")}
+            />
+            <RadioCard
+              name="role"
+              label="I care for someone"
+              hint="I will see what they choose to share with me."
+              checked={role === "caregiver"}
+              onChange={() => setRole("caregiver")}
+            />
+          </div>
+        </fieldset>
+      )}
       {registering && (
         <Field label="Your name" name="name" autoComplete="name" required pattern=".*\S.*" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
       )}
@@ -152,7 +174,7 @@ export function AuthForm({ mode, notice }: { mode: "login" | "register"; notice?
       </Button>
       <p className="text-center text-lg">
         {registering ? "Already have an account? " : "New to FrailtyMap? "}
-        <Link className="font-semibold text-primary underline underline-offset-4" href={registering ? "/login" : "/register"}>
+        <Link className="inline-flex min-h-12 items-center font-semibold text-primary underline underline-offset-4" href={registering ? "/login" : "/register"}>
           {registering ? "Sign in" : "Create an account"}
         </Link>
       </p>

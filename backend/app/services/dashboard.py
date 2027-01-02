@@ -7,6 +7,7 @@ from uuid import UUID
 
 from app.core.database import Database
 from app.schemas.analytics import HomeExercise, HomeOut, Period, TrendsOut, WeekDay, WeekProgress
+from app.services import alerts, medical_tests
 from app.services import analytics as calc
 from app.services.edit_window import is_editable
 from app.services.exercises import load_exercises
@@ -14,7 +15,7 @@ from app.services.medications import build_checklist
 from app.services.owned_records import schedules
 from app.services.profiles import fetch_profile
 from app.services.questionnaire import all_questions, load_questionnaire, progress
-from app.services.schedules import on_day, upcoming_appointments
+from app.services.schedules import fetch_statuses, on_day, upcoming_appointments
 from app.utils.dates import days_between, today_in, week_start, zone
 
 # The headline indicator for each area on the Home screen.
@@ -22,7 +23,7 @@ GLANCE_KEYS = [
     "mobility_movement",
     "fatigue_level",
     "appetite_level",
-    "sleep_disturbance",
+    "sleep_wakings",
     "hydration_glasses",
 ]
 
@@ -63,10 +64,12 @@ async def get_home(db: Database, user_id: UUID) -> HomeOut:
     today = today_in(profile["timezone"])
     window = calc.make_window("week", today)
 
-    questionnaire, exercises, items, records = await asyncio.gather(
+    questionnaire, exercises, items, statuses, tests, records = await asyncio.gather(
         load_questionnaire(db),
         load_exercises(db),
         schedules.list(db, user_id),
+        fetch_statuses(db, user_id, today, today),
+        medical_tests.list_tests(db, user_id, today),
         fetch_records(db, user_id, window.previous_start, today),
     )
     questions = all_questions(questionnaire)
@@ -99,8 +102,9 @@ async def get_home(db: Database, user_id: UUID) -> HomeOut:
             )
             for e in exercises
         ],
-        schedule_today=on_day(items, today),
+        schedule_today=on_day(items, today, statuses),
         upcoming_appointments=upcoming_appointments(items, today),
+        tests=medical_tests.needing_attention(tests),
         glance=[calc.question_trend(q, by_question.get(q.key, []), window) for q in questions if q.key in GLANCE_KEYS],
         glance_days=window.buckets,
     )
@@ -110,10 +114,12 @@ async def get_trends(db: Database, user_id: UUID, period: Period) -> TrendsOut:
     profile = await fetch_profile(db, user_id)
     today = today_in(profile["timezone"])
     window = calc.make_window(period, today)
-    records_from = min(window.previous_start, calc.changes_needed_from(today))
 
-    questionnaire, exercises, records = await asyncio.gather(
-        load_questionnaire(db), load_exercises(db), fetch_records(db, user_id, records_from, today)
+    questionnaire, exercises, records, attention = await asyncio.gather(
+        load_questionnaire(db),
+        load_exercises(db),
+        fetch_records(db, user_id, window.previous_start, today),
+        alerts.get_attention(db, user_id),
     )
     questions = [q for q in all_questions(questionnaire) if q.show_in_trends]
     by_question = calc.group_by_question(records["responses"])
@@ -132,5 +138,5 @@ async def get_trends(db: Database, user_id: UUID, period: Period) -> TrendsOut:
         questions=[calc.question_trend(q, by_question.get(q.key, []), window) for q in questions],
         exercises=calc.exercise_trends(exercises, records["exercise_logs"], window),
         medication=calc.medication_trend(records["medications"], records["medication_logs"], window, today),
-        noticed=calc.notice_changes(questions, by_question, today),
+        attention=attention,
     )

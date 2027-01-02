@@ -23,3 +23,10 @@ out/
 Thumbs.db
 *.log
 .tmp/
+
+# Browser tests
+test-results/
+playwright-report/
+
+# Sign-in details of the made-up accounts from database/demo_data.py
+database/demo-accounts.txt

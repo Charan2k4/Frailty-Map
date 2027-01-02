@@ -30,6 +30,15 @@ html {
   scroll-padding-top: 1rem;
 }
 
+/* The text size buttons set this. Medium is the size above. Keep in step with lib/text-size.ts. */
+html[data-text-size="small"] {
+  font-size: 106.25%;
+}
+
+html[data-text-size="large"] {
+  font-size: 137.5%;
+}
+
 body {
   background: var(--color-page);
   color: var(--color-ink);

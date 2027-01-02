@@ -7,10 +7,19 @@ import { Card, PageHeader } from "@/components/ui/card";
 import { Alert, LoadError, QueryView } from "@/components/ui/feedback";
 import { AnswersReview } from "@/features/checkin/answers-review";
 import { MedicineChecklist } from "@/features/medicines/medicine-checklist";
-import { useCheckin, useCheckinDays, useChecklist, useExerciseLogs, useExercises, useQuestionnaire } from "@/hooks/queries";
+import {
+  useCareDay,
+  useCheckin,
+  useCheckinDays,
+  useChecklist,
+  useExerciseLogs,
+  useExercises,
+  useQuestionnaire,
+} from "@/hooks/queries";
 import { cx } from "@/lib/cx";
 import { formatDate, formatTimestamp, monthGrid, relativeDay, toDate, toIso, type IsoDate } from "@/lib/dates";
-import type { Checkin, CheckinStatus } from "@/types/api";
+import { singular } from "@/lib/summaries";
+import type { CarePerson, Checkin, CheckinStatus, Checklist, ExerciseLog } from "@/types/api";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -19,12 +28,32 @@ export function HistoryPage({ date }: { date?: IsoDate }) {
   return (
     <>
       <PageHeader title="Past check-ins">Choose a day to see what you recorded.</PageHeader>
-      <QueryView query={today}>{(checkin) => <DayPicker today={checkin.date} initial={date} />}</QueryView>
+      <QueryView query={today}>
+        {(checkin) => <DayPicker today={checkin.date} initial={date} renderDay={(day) => <MyDay day={day} />} />}
+      </QueryView>
     </>
   );
 }
 
-function DayPicker({ today, initial }: { today: IsoDate; initial?: IsoDate }) {
+/** The same calendar for a caregiver. Answers can be read, never changed. */
+export function CareHistoryPage({ person, date }: { person: CarePerson; date?: IsoDate }) {
+  return (
+    <>
+      <PageHeader title="Check-ins">Choose a day to see what was recorded.</PageHeader>
+      <DayPicker today={person.today} initial={date} renderDay={(day) => <CareDayRecord person={person} day={day} />} />
+    </>
+  );
+}
+
+function DayPicker({
+  today,
+  initial,
+  renderDay,
+}: {
+  today: IsoDate;
+  initial?: IsoDate;
+  renderDay: (day: IsoDate) => React.ReactNode;
+}) {
   const [selected, setSelected] = useState<IsoDate>(initial && initial <= today ? initial : today);
   const [month, setMonth] = useState(() => {
     const d = toDate(selected);
@@ -102,7 +131,13 @@ function DayPicker({ today, initial }: { today: IsoDate; initial?: IsoDate }) {
       </section>
 
       <div ref={details}>
-        <DayDetails key={selected} day={selected} today={today} />
+        <section key={selected} aria-label={formatDate(selected, "full")} className="space-y-4">
+          <h2 className="text-2xl font-bold">
+            {relativeDay(selected, today) !== formatDate(selected) && `${relativeDay(selected, today)}, `}
+            {formatDate(selected, "full")}
+          </h2>
+          {renderDay(selected)}
+        </section>
       </div>
     </div>
   );
@@ -145,51 +180,74 @@ function DayButton({
   );
 }
 
-function DayDetails({ day, today }: { day: IsoDate; today: IsoDate }) {
+function MyDay({ day }: { day: IsoDate }) {
   const checkin = useCheckin(day);
   const checklist = useChecklist(day);
   const logs = useExerciseLogs(day);
   const library = useExercises();
   const name = (id: string) => library.data?.exercises.find((e) => e.id === id)?.name;
-  const done = logs.data?.filter((l) => name(l.exercise_id)) ?? [];
-  const relative = relativeDay(day, today);
-
   return (
-    <section aria-label={formatDate(day, "full")} className="space-y-4">
-      <h2 className="text-2xl font-bold">
-        {relative !== formatDate(day) && `${relative}, `}
-        {formatDate(day, "full")}
-      </h2>
-
+    <>
       <QueryView query={checkin}>{(record) => <CheckinRecord record={record} />}</QueryView>
-
       {checklist.error ? (
         <LoadError error={checklist.error} onRetry={() => void checklist.refetch()} />
       ) : (
-        checklist.data &&
-        checklist.data.total > 0 && (
-          <Card title="Medicines" icon={Pill} aside={<span className="text-lg font-semibold">{checklist.data.taken} of {checklist.data.total} taken</span>}>
-            <MedicineChecklist checklist={checklist.data} />
-          </Card>
-        )
+        <MedicinesRecord checklist={checklist.data} />
       )}
       {logs.error ? (
         <LoadError error={logs.error} onRetry={() => void logs.refetch()} />
       ) : (
-        done.length > 0 && (
-          <Card title="Exercises" icon={Dumbbell}>
-            <ul className="space-y-1 text-lg">
-              {done.map((log) => (
-                <li key={log.exercise_id}>
-                  <strong>{name(log.exercise_id)}</strong>
-                  {log.repetitions !== null ? `: ${log.repetitions} times` : ": done"}
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )
+        <ExercisesRecord logs={logs.data?.flatMap((l) => ({ ...l, name: name(l.exercise_id) ?? "" })).filter((l) => l.name)} />
       )}
-    </section>
+    </>
+  );
+}
+
+function CareDayRecord({ person, day }: { person: CarePerson; day: IsoDate }) {
+  const record = useCareDay(person.id, day);
+  return (
+    <QueryView query={record}>
+      {({ checkin, medication, exercises }) => (
+        <>
+          <CheckinRecord record={checkin} />
+          <MedicinesRecord checklist={medication} />
+          <ExercisesRecord logs={exercises} />
+        </>
+      )}
+    </QueryView>
+  );
+}
+
+function MedicinesRecord({ checklist }: { checklist: Checklist | null | undefined }) {
+  if (!checklist || checklist.total === 0) return null;
+  return (
+    <Card
+      title="Medicines"
+      icon={Pill}
+      aside={
+        <span className="text-lg font-semibold">
+          {checklist.taken} of {checklist.total} taken
+        </span>
+      }
+    >
+      <MedicineChecklist checklist={checklist} />
+    </Card>
+  );
+}
+
+function ExercisesRecord({ logs }: { logs: (ExerciseLog & { name: string })[] | undefined }) {
+  if (!logs?.length) return null;
+  return (
+    <Card title="Exercises" icon={Dumbbell}>
+      <ul className="space-y-1 text-lg">
+        {logs.map((log) => (
+          <li key={log.exercise_id}>
+            <strong>{log.name}</strong>
+            {log.repetitions !== null ? `: ${log.repetitions} times` : ": done"}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 
@@ -230,7 +288,7 @@ function CheckinRecord({ record }: { record: Checkin }) {
           title={title(area)}
           rows={record.responses
             .filter((r) => r.section_key === area)
-            .map((r) => ({ key: r.question_key, question: r.question_text, answer: r.answer_label }))}
+            .map((r) => ({ key: r.question_key, question: r.question_text, answer: r.numeric_value === null ? r.answer_label : singular(r.answer_label) }))}
         />
       ))}
     </>

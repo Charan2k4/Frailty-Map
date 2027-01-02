@@ -13,14 +13,13 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
-from statistics import fmean, median_low
+from statistics import fmean
 from typing import Any
 
 from app.schemas.analytics import (
     AnswerCount,
     Bucket,
     BucketValue,
-    ChangeCheck,
     CompletionBucket,
     CompletionTrend,
     DoseCounts,
@@ -28,27 +27,18 @@ from app.schemas.analytics import (
     ExerciseTrend,
     MedicationTrend,
     MedicineCompletion,
-    NoticedChange,
     Period,
     QuestionSummary,
     QuestionTrend,
 )
 from app.schemas.checkins import Option, Question
-from app.services.medications import active_on
+from app.services.medications import is_due
 from app.utils.dates import days_between, month_end, month_start
 
 Record = dict[str, Any]
 
 # How many recorded days BOTH periods need before they are compared.
 MINIMUM_RECORDS: dict[Period, int] = {"week": 3, "month": 7, "six_months": 14, "year": 14}
-
-# "Changes noticed": compares recent answers with the person's own usual answer.
-# Plain counting rules, pending review by a doctor or physiotherapist.
-RECENT_DAYS = 7
-USUAL_DAYS = 28
-MIN_RECENT_RECORDS = 5
-MIN_USUAL_RECORDS = 10
-SAME_SIDE_SHARE = 0.8
 
 
 @dataclass(frozen=True)
@@ -109,7 +99,7 @@ def _round(value: float) -> float:
 
 
 def _options_seen(question: Question, records: Iterable[Record]) -> list[Option]:
-    """Current answer options, plus any retired ones that appear in older records."""
+    """Current answer options and wording, plus any retired ones that appear in older records."""
     options = {o.value: o for o in question.options}
     for r in records:
         if r["value"] not in options:
@@ -127,11 +117,12 @@ def summarise(question: Question, records: Sequence[Record]) -> QuestionSummary:
             lowest=min(numbers, default=None),
             highest=max(numbers, default=None),
         )
-    counts = Counter(r["label"] for r in records)
+    labels = {o.value: o.label for o in _options_seen(question, records)}
+    counts = Counter(r["value"] for r in records)
     top = max(counts.values(), default=0)
     return QuestionSummary(
         recorded_days=len(records),
-        most_common=[AnswerCount(label=label, days=n) for label, n in counts.items() if n == top],
+        most_common=[AnswerCount(label=labels[value], days=n) for value, n in counts.items() if n == top],
         average=None,
         lowest=None,
         highest=None,
@@ -165,7 +156,9 @@ def _bucket_value(question: Question, records: list[Record], daily: bool) -> Buc
         numbers = [r["number"] for r in records if r["number"] is not None]
         return BucketValue(recorded_days=len(numbers), average=_round(fmean(numbers))) if numbers else None
     if daily:
-        return BucketValue(recorded_days=1, label=records[0]["label"], rank=records[0]["rank"])
+        only = records[0]
+        label = next(o.label for o in _options_seen(question, records) if o.value == only["value"])
+        return BucketValue(recorded_days=1, label=label, rank=only["rank"])
     return BucketValue(recorded_days=len(records), counts=dict(Counter(r["value"] for r in records)))
 
 
@@ -280,7 +273,7 @@ def medication_trend(
     def doses(medicine: Record, start: date, end: date) -> Counter[str]:
         found: Counter[str] = Counter()
         for day in days_between(start, min(end, today)):
-            if not active_on(medicine, day):
+            if not is_due(medicine, day):
                 continue
             for slot in medicine["times"]:
                 status = recorded.get((medicine["id"], day.isoformat(), slot))
@@ -314,65 +307,4 @@ def medication_trend(
             if found.total()
         ],
         values=[c if c.total else None for c in per_bucket],
-    )
-
-
-# --- Changes noticed --------------------------------------------------------
-
-
-def changes_needed_from(today: date) -> date:
-    return today - timedelta(days=RECENT_DAYS + USUAL_DAYS - 1)
-
-
-def notice_changes(questions: Iterable[Question], by_question: dict[str, list[Record]], today: date) -> ChangeCheck:
-    """Find answers that have stayed on one side of the person's own usual answer.
-
-    One unusual day never counts. The usual answer is the middle answer (median) of the
-    28 days before the last 7. A change is reported when at least 5 recent days were
-    recorded and at least 80% of them are all higher, or all lower, than usual.
-    """
-    recent_start = today - timedelta(days=RECENT_DAYS - 1)
-    usual_start, usual_end = changes_needed_from(today), recent_start - timedelta(days=1)
-    changes, checked = [], 0
-
-    for q in questions:
-        field = "number" if q.input_type == "number" else "rank"
-        records = [r for r in by_question.get(q.key, []) if r[field] is not None]
-        recent = _between(records, recent_start, today)
-        usual = _between(records, usual_start, usual_end)
-        if len(recent) < MIN_RECENT_RECORDS or len(usual) < MIN_USUAL_RECORDS:
-            continue
-        checked += 1
-        middle = median_low(r[field] for r in usual)
-        above = [r for r in recent if r[field] > middle]
-        below = [r for r in recent if r[field] < middle]
-        different = max(above, below, key=len)
-        if len(different) < SAME_SIDE_SHARE * len(recent):
-            continue
-        if q.input_type == "number":
-            usual_text = f"About {_amount(middle, q.unit)}"
-            recent_text = f"About {_amount(median_low(r[field] for r in different), q.unit)}"
-        else:
-            usual_text = next(r["label"] for r in reversed(usual) if r[field] == middle)
-            recent_text = Counter(r["label"] for r in different).most_common(1)[0][0]
-        changes.append(
-            NoticedChange(
-                key=q.key,
-                section_key=q.section_key,
-                short_title=q.short_title,
-                usual=usual_text,
-                recent=recent_text,
-                different_days=len(different),
-                recorded_days=len(recent),
-            )
-        )
-
-    return ChangeCheck(
-        changes=changes,
-        checked=checked,
-        rule=(
-            f"We compare your last {RECENT_DAYS} days with your usual answer over the {USUAL_DAYS} days before. "
-            f"A change is shown only if at least {MIN_RECENT_RECORDS} recent days are recorded and at least "
-            f"{SAME_SIDE_SHARE:.0%} of them differ from your usual answer in the same direction."
-        ),
     )

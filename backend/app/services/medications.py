@@ -16,6 +16,7 @@ from app.schemas.medications import (
     MedicationIn,
     MedicationOut,
     MedicationUpdate,
+    weekdays_for,
 )
 from app.services.edit_window import is_editable, require_editable
 
@@ -26,11 +27,29 @@ def active_on(medicine: dict[str, Any], day: date) -> bool:
     return medicine["start_date"] <= day.isoformat() and (end is None or day.isoformat() <= end)
 
 
+def is_due(medicine: dict[str, Any], day: date) -> bool:
+    """On the list that day, and one of the days it is taken."""
+    if not active_on(medicine, day):
+        return False
+    if medicine["frequency"] == "weekdays":
+        return day.isoweekday() in medicine["weekdays"]
+    if medicine["frequency"] == "alternate_days":
+        first = date.fromisoformat(medicine["cycle_start"] or medicine["start_date"])
+        return (day - first).days % 2 == 0
+    return True
+
+
+def to_out(medicine: dict[str, Any], today: date) -> MedicationOut:
+    ended = medicine["end_date"] is not None and medicine["end_date"] < today.isoformat()
+    status = "stopped" if ended else "upcoming" if medicine["start_date"] > today.isoformat() else "active"
+    return MedicationOut(**medicine, status=status)
+
+
 def build_checklist(
     medicines: Iterable[dict[str, Any]], logs: Iterable[dict[str, Any]], day: date, today: date
 ) -> ChecklistOut:
     recorded = {(log["medication_id"], log["time_slot"]): log["status"] for log in logs}
-    due = [m for m in medicines if active_on(m, day)]
+    due = [m for m in medicines if is_due(m, day)]
     doses = [
         DoseOut(
             medication_id=m["id"],
@@ -38,6 +57,7 @@ def build_checklist(
             dosage=m["dosage"],
             instructions=m["instructions"],
             time_slot=slot,
+            reminder_time=m["reminder_times"].get(slot),
             status=recorded.get((m["id"], slot)),
         )
         for slot in TIME_SLOTS
@@ -78,59 +98,98 @@ async def get_checklist(db: Database, user_id: UUID, day: date, today: date) -> 
     return build_checklist(medicines, recorded.data, day, today)
 
 
-async def list_medications(db: Database, user_id: UUID, today: date) -> list[MedicationOut]:
-    return [MedicationOut(**m) for m in await _medicines_on(db, user_id, today)]
+async def list_medications(db: Database, user_id: UUID, today: date, stopped: bool = False) -> list[MedicationOut]:
+    """Medicines being taken or starting soon, or the ones that were stopped."""
+    query = db.table("medications").select("*").eq("user_id", str(user_id))
+    if stopped:
+        # A row replaced by a newer one is the same medicine with an older timetable.
+        query = query.lt("end_date", today.isoformat()).is_("replaced_by", "null").order("end_date", desc=True)
+    else:
+        query = query.or_(f"end_date.is.null,end_date.gte.{today.isoformat()}").order("created_at")
+    return [to_out(m, today) for m in (await query.order("id").execute()).data]
 
 
-async def _get_active(db: Database, user_id: UUID, medication_id: UUID, day: date) -> dict[str, Any]:
-    rows = (
-        await db.table("medications").select("*").eq("id", str(medication_id)).eq("user_id", str(user_id)).execute()
-    ).data
-    if not rows or not active_on(rows[0], day):
-        raise NotFound("That medicine is not on your list for this day.")
+async def _get(db: Database, user_id: UUID, medication_id: UUID) -> dict[str, Any]:
+    query = db.table("medications").select("*").eq("id", str(medication_id)).eq("user_id", str(user_id))
+    rows = (await query.execute()).data
+    if not rows:
+        raise NotFound("We could not find that medicine.")
     return rows[0]
 
 
+async def _get_current(db: Database, user_id: UUID, medication_id: UUID, today: date) -> dict[str, Any]:
+    medicine = await _get(db, user_id, medication_id)
+    if to_out(medicine, today).status == "stopped":
+        raise NotFound("That medicine has been stopped.")
+    return medicine
+
+
 async def add_medication(db: Database, user_id: UUID, item: MedicationIn, today: date) -> MedicationOut:
+    start = item.start_date or today
+    if start < today:
+        raise Invalid("The first day cannot be in the past.")
+    _check_end(start, item.end_date)
     values = {
         **item.model_dump(mode="json"),
         "id": str(uuid4()),  # chosen here so that adding is safe to repeat
         "user_id": str(user_id),
-        "start_date": today.isoformat(),
+        "start_date": start.isoformat(),
     }
-    return MedicationOut(**(await db.table("medications").upsert(values, on_conflict="id").execute()).data[0])
+    return to_out((await db.table("medications").upsert(values, on_conflict="id").execute()).data[0], today)
+
+
+def _check_end(first: date, end: date | None) -> None:
+    if end and end < first:
+        raise Invalid("The last day cannot be before the first day.")
 
 
 async def update_medication(
     db: Database, user_id: UUID, medication_id: UUID, changes: MedicationUpdate, today: date
 ) -> MedicationOut:
     values = changes.model_dump(mode="json", exclude_unset=True)
-    current = await _get_active(db, user_id, medication_id, today)
-    times = values.pop("times", None)
-    if values.get("name", current["name"]) is None:
-        raise Invalid("Please enter the name of the medicine.")
+    current = await _get_current(db, user_id, medication_id, today)
+    for field in ("name", "times", "reminder_times", "frequency", "weekdays"):
+        if field in values and values[field] is None:
+            raise Invalid("Some of the details are missing. Please check and try again.")
+    if "end_date" in values:
+        _check_end(max(today, date.fromisoformat(current["start_date"])), changes.end_date)
+
+    timetable = {field: values.pop(field, current[field]) for field in ("times", "frequency", "weekdays")}
+    try:
+        timetable["weekdays"] = weekdays_for(timetable["frequency"], timetable["weekdays"])
+    except ValueError as exc:
+        raise Invalid(f"{exc}.") from exc
 
     if values:
         await db.table("medications").update(values).eq("id", current["id"]).execute()
     current_id = current["id"]
-    if times is not None and times != current["times"]:
-        current_id = (
-            await db.rpc(
-                "change_medication_times",
-                {"p_medication_id": current_id, "p_times": times, "p_effective_date": today.isoformat()},
-            ).execute()
-        ).data
-    return MedicationOut(**await _get_active(db, user_id, current_id, today))
+    if any(timetable[field] != current[field] for field in timetable):
+        params = {f"p_{field}": value for field, value in timetable.items()}
+        params |= {"p_medication_id": current_id, "p_effective_date": today.isoformat()}
+        current_id = (await db.rpc("change_medication_schedule", params).execute()).data
+    return to_out(await _get_current(db, user_id, current_id, today), today)
 
 
 async def stop_medication(db: Database, user_id: UUID, medication_id: UUID, today: date) -> None:
     """Take a medicine off the list from today. Earlier days keep their records."""
-    current = await _get_active(db, user_id, medication_id, today)
+    current = await _get_current(db, user_id, medication_id, today)
     if current["start_date"] >= today.isoformat():
         query = db.table("medications").delete()
     else:
         query = db.table("medications").update({"end_date": (today - timedelta(days=1)).isoformat()})
     await query.eq("id", current["id"]).execute()
+
+
+async def restart_medication(db: Database, user_id: UUID, medication_id: UUID, today: date) -> MedicationOut:
+    """Start a stopped medicine again from today. The days in between stay empty."""
+    old = await _get(db, user_id, medication_id)
+    if to_out(old, today).status != "stopped" or old["replaced_by"]:
+        raise Invalid("That medicine is already on your list.")
+    copied = ("user_id", "name", "dosage", "instructions", "times", "reminder_times", "frequency", "weekdays")
+    values = {**{k: old[k] for k in copied}, "id": str(uuid4()), "start_date": today.isoformat()}
+    new = (await db.table("medications").upsert(values, on_conflict="id").execute()).data[0]
+    await db.table("medications").update({"replaced_by": new["id"]}).eq("id", old["id"]).execute()
+    return to_out(new, today)
 
 
 async def record_dose(
@@ -143,9 +202,9 @@ async def record_dose(
     today: date,
 ) -> ChecklistOut:
     require_editable(day, today)
-    medicine = await _get_active(db, user_id, medication_id, day)
-    if slot not in medicine["times"]:
-        raise Invalid("That medicine is not due at this time of day.")
+    medicine = await _get(db, user_id, medication_id)
+    if not is_due(medicine, day) or slot not in medicine["times"]:
+        raise Invalid("That medicine is not due then.")
     await (
         db.table("medication_logs")
         .upsert(

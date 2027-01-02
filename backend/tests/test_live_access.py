@@ -20,7 +20,12 @@ PRIVATE_TABLES = [
     "mobility_assessments",
     "exercise_logs",
     "schedules",
+    "schedule_logs",
+    "medical_tests",
+    "user_preferences",
+    "notifications",
 ]
+CARE_TABLES = ["caregiver_invitations", "caregiver_access_requests", "caregiver_links", "health_alerts", "alert_rules"]
 
 
 @pytest.fixture(scope="module")
@@ -34,11 +39,19 @@ async def records(person):
     ids["history"] = (await person.ok("POST", "/medical/history", json={"title": "Hip surgery"}))["id"]
     ids["medicine"] = (await person.ok("POST", "/medications", json={"name": "Vitamin D", "times": ["morning"]}))["id"]
     ids["schedule"] = (
-        await person.ok("POST", "/schedules", json={"title": "Eye test", "schedule_date": "2099-01-01"})
+        await person.ok("POST", "/schedules", json={"title": "Walk", "schedule_date": "2026-01-01", "repeats": "daily"})
     )["id"]
+    ids["test"] = (await person.ok("POST", "/medical-tests", json={"name": "Blood test"}))["id"]
+    await person.ok("PUT", "/preferences", json={"text_size": "large"})
     ids["today"] = (await person.ok("GET", "/checkins/today"))["date"]
     await person.ok("PATCH", f"/checkins/{ids['today']}", json={"answers": {"mobility_walking": "none"}})
     await person.ok("PUT", f"/medications/{ids['medicine']}/doses/{ids['today']}/morning", json={"status": "taken"})
+    await person.ok("PUT", f"/schedules/{ids['schedule']}/days/{ids['today']}", json={"status": "skipped"})
+    await person.rest(
+        "POST",
+        "notifications",
+        json={"user_id": person.id, "kind": "checkin", "title": "Private", "dedupe_key": "test"},
+    )
     ids["exercise"] = (await person.ok("GET", "/exercises"))["exercises"][0]["id"]
     await person.ok("PUT", f"/exercises/{ids['exercise']}/logs/{ids['today']}", json={"repetitions": 5})
     return ids
@@ -48,6 +61,12 @@ async def test_registering_creates_a_profile(person):
     profile = (await person.ok("GET", "/auth/me"))["profile"]
     assert (profile["id"], profile["email"]) == (person.id, person.email)
     assert (profile["full_name"], profile["timezone"], profile["role"]) == ("Asha Rao", "Asia/Kolkata", "elderly")
+
+
+async def test_text_size_is_remembered(person, other, records):
+    assert (await person.ok("GET", "/auth/me"))["text_size"] == "large"
+    assert (await other.ok("GET", "/auth/me"))["text_size"] is None
+    assert (await person.call("PUT", "/preferences", json={"text_size": "huge"})).status_code == 422
 
 
 async def test_a_changed_token_is_rejected(person):
@@ -74,11 +93,16 @@ async def test_the_api_cannot_change_another_users_records(records, other, perso
         ("PUT", f"/medical/conditions/{records['condition']}", {"name": "X"}),
         ("DELETE", f"/medical/conditions/{records['condition']}", None),
         ("DELETE", f"/medical/history/{records['history']}", None),
+        ("POST", f"/medications/{records['medicine']}/restart", None),
         ("PATCH", f"/medications/{records['medicine']}", {"name": "X"}),
         ("PATCH", f"/medications/{records['medicine']}", {"times": ["night"]}),
         ("DELETE", f"/medications/{records['medicine']}", None),
         ("PUT", f"/medications/{records['medicine']}/doses/{records['today']}/morning", {"status": "skipped"}),
         ("DELETE", f"/schedules/{records['schedule']}", None),
+        ("PUT", f"/schedules/{records['schedule']}/days/{records['today']}", {"status": "done"}),
+        ("PUT", f"/medical-tests/{records['test']}", {"name": "X"}),
+        ("POST", f"/medical-tests/{records['test']}/complete", {"completed_on": records["today"]}),
+        ("DELETE", f"/medical-tests/{records['test']}", None),
     ]
     for method, path, body in calls:
         response = await other.call(method, path, json=body)
@@ -91,7 +115,8 @@ async def test_database_rules_hide_other_users_even_without_the_backend(records,
     async def check(table: str) -> None:
         assert len((await person.rest("GET", table)).json()) >= 1, f"{table} should have a row to protect"
         assert (await other.rest("GET", f"{table}?user_id=eq.{person.id}")).json() == [], table
-        assert (await other.rest("DELETE", f"{table}?user_id=eq.{person.id}")).json() == [], table
+        deleted = await other.rest("DELETE", f"{table}?user_id=eq.{person.id}")
+        assert deleted.status_code == 403 or deleted.json() == [], table
         assert len((await person.rest("GET", table)).json()) >= 1, f"{table} row was deleted by another user"
 
     await asyncio.gather(*(check(table) for table in PRIVATE_TABLES))
@@ -127,7 +152,7 @@ async def test_users_cannot_change_their_role_or_the_questionnaire(person):
 
 
 async def test_signed_out_visitors_can_read_nothing():
-    tables = ["profiles", "checkin_questions", *PRIVATE_TABLES]
+    tables = ["profiles", "checkin_questions", *PRIVATE_TABLES, *CARE_TABLES]
     headers = {"apikey": get_settings().supabase_publishable_key}
     async with supabase_client() as http:
         responses = await asyncio.gather(*(http.get(f"/rest/v1/{table}", headers=headers) for table in tables))

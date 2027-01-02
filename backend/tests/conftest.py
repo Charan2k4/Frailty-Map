@@ -6,6 +6,7 @@ addresses ending in @frailtymap-tests.example.com and deletes them, with all the
 data, at the end. Without SUPABASE_SECRET_KEY they are skipped.
 """
 
+import asyncio
 import os
 import secrets
 from collections.abc import AsyncIterator
@@ -25,7 +26,7 @@ os.environ.setdefault("SUPABASE_URL", _env.get("SUPABASE_URL") or "https://offli
 os.environ.setdefault("SUPABASE_PUBLISHABLE_KEY", _env.get("SUPABASE_PUBLISHABLE_KEY") or "offline")
 
 from app.core.config import get_settings  # noqa: E402
-from app.core.http import RetryTransport  # noqa: E402
+from app.core.http import create_http_client  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.utils.dates import today_in  # noqa: E402
 
@@ -40,7 +41,6 @@ REQUIRED_ANSWERS = {
     "fatigue_level": "not_tired",
     "appetite_level": "usual",
     "appetite_meals": 3,
-    "sleep_disturbance": "a_little",
     "sleep_wakings": 2,
     "hydration_glasses": 6,
     "wellbeing_mood": "good",
@@ -57,8 +57,9 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 def supabase_client() -> httpx.AsyncClient:
-    transport = RetryTransport(httpx.AsyncHTTPTransport(http2=True, retries=2))
-    return httpx.AsyncClient(base_url=get_settings().supabase_url, transport=transport, timeout=60)
+    client = create_http_client()
+    client.base_url, client.timeout = get_settings().supabase_url, 60
+    return client
 
 
 @pytest_asyncio.fixture(scope="session")
@@ -118,7 +119,7 @@ async def make_person(api: httpx.AsyncClient):
     created: list[str] = []
     async with supabase_client() as supabase:
 
-        async def make(name: str = "Test Person") -> Person:
+        async def make(name: str = "Test Person", role: str = "elderly") -> Person:
             email = f"{secrets.token_hex(8)}@{EMAIL_DOMAIN}"
             password = secrets.token_urlsafe(16)
             response = await supabase.post(
@@ -128,7 +129,7 @@ async def make_person(api: httpx.AsyncClient):
                     "email": email,
                     "password": password,
                     "email_confirm": True,
-                    "user_metadata": {"full_name": name, "timezone": TIMEZONE},
+                    "user_metadata": {"full_name": name, "timezone": TIMEZONE, "role": role},
                 },
             )
             assert response.is_success, response.text
@@ -145,9 +146,11 @@ async def make_person(api: httpx.AsyncClient):
         try:
             yield make
         finally:
-            for user_id in created:
-                response = await supabase.delete(f"/auth/v1/admin/users/{user_id}", headers={"apikey": SECRET_KEY})
-                assert response.is_success, f"Could not delete temporary account {user_id}"
+            removed = await asyncio.gather(
+                *(supabase.delete(f"/auth/v1/admin/users/{i}", headers={"apikey": SECRET_KEY}) for i in created)
+            )
+            failed = [i for i, response in zip(created, removed, strict=True) if not response.is_success]
+            assert not failed, f"Could not delete temporary accounts {failed}"
 
 
 @pytest_asyncio.fixture(scope="module")
@@ -158,6 +161,62 @@ async def person(make_person) -> Person:
 @pytest_asyncio.fixture(scope="module")
 async def other(make_person) -> Person:
     return await make_person("Someone Else")
+
+
+SHARE_ALL = {
+    "share_checkins": True,
+    "share_medicines": True,
+    "share_schedule": True,
+    "share_medical": True,
+    "can_manage_schedule": True,
+}
+
+
+async def connect(elder: Person, caregiver: Person, **sharing: bool) -> str:
+    """Link two accounts the way people do it: code, request, approval. Returns the link id."""
+    code = (await elder.ok("POST", "/caregivers/invitations"))["code"]
+    await caregiver.ok("POST", "/care/requests", json={"code": code, "relationship": "Daughter"})
+    [request] = (await elder.ok("GET", "/caregivers"))["requests"]
+    linked = await elder.ok("POST", f"/caregivers/requests/{request['id']}/approve", json=sharing)
+    return linked["caregivers"][-1]["id"]
+
+
+@pytest_asyncio.fixture(scope="module")
+async def elder(make_person):
+    """An older adult with something in every kind of record."""
+    user = await make_person("Asha Rao")
+    today = (await user.ok("GET", "/checkins/today"))["date"]
+    exercise = (await user.ok("GET", "/exercises"))["exercises"][0]["id"]
+    answers = {**REQUIRED_ANSWERS, "wellbeing_message": "I would like to visit the temple."}
+
+    async def medicine():
+        added = await user.ok("POST", "/medications", json={"name": "Calcium", "times": ["morning", "night"]})
+        await user.ok("PUT", f"/medications/{added['id']}/doses/{today}/morning", json={"status": "taken"})
+
+    await asyncio.gather(
+        user.ok("POST", f"/checkins/{today}/submit", json={"answers": answers}),
+        medicine(),
+        user.ok("PUT", f"/exercises/{exercise}/logs/{today}", json={"repetitions": 9}),
+        user.ok("POST", "/schedules", json={"title": "Morning walk", "schedule_date": today}),
+        user.ok("POST", "/medical-tests", json={"name": "Blood test", "next_due_on": today}),
+        user.ok("POST", "/medical/conditions", json={"name": "Arthritis"}),
+        user.ok("POST", "/medical/history", json={"title": "Hip surgery"}),
+        user.ok("POST", "/profile/emergency-contacts", json={"name": "Ravi", "phone": "98765 43210"}),
+    )
+    return user
+
+
+SHARED_TABLES = {
+    "share_checkins": ["daily_checkins", "checkin_responses", "mobility_assessments", "exercise_logs"],
+    "share_medicines": ["medications", "medication_logs"],
+    "share_schedule": ["schedules", "medical_tests"],
+    "share_medical": ["medical_conditions", "medical_history", "emergency_contacts"],
+}
+
+
+async def rows(viewer: Person, owner: Person, table: str) -> int:
+    """How many of the owner's rows the viewer can read straight from the database."""
+    return len((await viewer.rest("GET", f"{table}?user_id=eq.{owner.id}&select=id")).json())
 
 
 @pytest.fixture

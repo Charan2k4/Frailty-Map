@@ -1,12 +1,12 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
-
-const PUBLIC_PAGES = ["/login", "/register"];
+import { redirectFor } from "@/lib/redirects";
 
 /**
- * Runs before every page: keeps the session fresh and sends signed-out visitors to
- * the login page. This is for convenience. The API checks every request itself.
+ * Runs before every page: keeps the session fresh, sends signed-out visitors to the login
+ * page, and takes caregivers to their own area. This is for convenience only. The API and
+ * the database check every request themselves.
  */
 export async function proxy(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
@@ -31,11 +31,10 @@ export async function proxy(request: NextRequest) {
 
   // Checks the token's signature and refreshes an expired session.
   const { data } = await supabase.auth.getClaims();
-  const signedIn = Boolean(data?.claims);
-  const isPublic = PUBLIC_PAGES.includes(pathname);
-  if (signedIn !== isPublic) return response;
+  const target = redirectFor(pathname, Boolean(data?.claims), data?.claims?.user_metadata?.role);
+  if (!target) return response;
 
-  const redirect = NextResponse.redirect(new URL(signedIn ? "/" : "/login", request.url));
+  const redirect = NextResponse.redirect(new URL(target, request.url));
   response.cookies.getAll().forEach((cookie) => redirect.cookies.set(cookie));
   redirect.headers.set("Cache-Control", "private, no-store");
   return redirect;

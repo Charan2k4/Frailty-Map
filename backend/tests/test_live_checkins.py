@@ -22,6 +22,44 @@ async def test_questionnaire_has_six_areas_and_the_agreed_mobility_wording(perso
     assert mobility["mobility_balance"]["show_when"]["in"] == ["10_20", "20_40", "over_40"]
 
 
+async def test_the_changes_asked_for_in_the_first_review(other, today):
+    questions = {q["key"]: q for s in (await other.ok("GET", "/questionnaire"))["sections"] for q in s["questions"]}
+    assert [o["label"] for o in questions["wellbeing_mood"]["options"]] == ["Lonely", "Dull", "Okay", "Happy"]
+    assert all(o["hint"] for o in questions["wellbeing_mood"]["options"])
+    assert questions["wellbeing_routine"]["question_text"] == "Did you complete your routine activities?"
+    assert not {"wellbeing_memory", "sleep_disturbance"} & set(questions)
+    message = questions["wellbeing_message"]
+    assert (message["input_type"], message["is_required"], message["show_in_trends"]) == ("text", False, False)
+    assert message["question_text"] == (
+        "Do you have any activities you would enjoy doing, or anything you want to share with your caregiver?"
+    )
+
+    url = f"/checkins/{today}"
+    saved = await other.ok("PATCH", url, json={"answers": {"wellbeing_message": "  I would love to visit the park. "}})
+    assert saved["answers"]["wellbeing_message"] == "I would love to visit the park."
+    cleared = await other.ok("PATCH", url, json={"answers": {"wellbeing_message": ""}})
+    assert "wellbeing_message" not in cleared["answers"]
+    too_long = await other.call("PATCH", url, json={"answers": {"wellbeing_message": "x" * 501}})
+    assert too_long.status_code == 422
+
+
+async def test_a_checkin_started_before_a_question_was_retired_can_still_be_finished(make_person, today):
+    user = await make_person()
+    await user.ok("PATCH", f"/checkins/{today}", json={"answers": {"hydration_glasses": 5}})
+    [row] = (await user.rest("GET", "daily_checkins")).json()
+    old = {"checkin_id": row["id"], "user_id": user.id, "response_date": str(today), "section_key": "sleep"}
+    old |= {"question_key": "sleep_disturbance", "question_text": "Was your sleep disturbed last night?"}
+    old |= {"answer_value": "none", "answer_label": "No, I slept well"}
+    assert (await user.rest("POST", "checkin_responses", json=old)).is_success
+
+    day = await user.ok("GET", f"/checkins/{today}")
+    assert day["answers"] == {"hydration_glasses": 5}  # the form only knows today's questions
+    assert "sleep_disturbance" in {r["question_key"] for r in day["responses"]}  # the record keeps it
+    done = await user.ok("POST", f"/checkins/{today}/submit", json={"answers": {**day["answers"], **REQUIRED_ANSWERS}})
+    assert done["status"] == "completed"
+    assert "sleep_disturbance" in {r["question_key"] for r in done["responses"]}
+
+
 async def test_save_resume_and_submit(person, today):
     url = f"/checkins/{today}"
     empty = await person.ok("GET", url)

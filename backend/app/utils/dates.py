@@ -1,7 +1,7 @@
 """Calendar helpers. "Today" always means today where the user lives."""
 
 import calendar
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -17,8 +17,17 @@ def zone(name: str) -> ZoneInfo:
     return ZoneInfo(name if is_valid_timezone(name) else "UTC")
 
 
+def now_in(timezone: str) -> datetime:
+    return datetime.now(zone(timezone))
+
+
 def today_in(timezone: str) -> date:
-    return datetime.now(zone(timezone)).date()
+    return now_in(timezone).date()
+
+
+def clock(value: time) -> str:
+    """5:30 pm"""
+    return f"{value.hour % 12 or 12}:{value:%M} {'am' if value.hour < 12 else 'pm'}"
 
 
 def days_between(start: date, end: date) -> list[date]:

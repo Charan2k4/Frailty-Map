@@ -66,6 +66,11 @@ def check_answer(question: Question, value: AnswerValue) -> AnswerValue:
         if value not in {option.value for option in question.options}:
             raise Invalid(f"Please choose one of the answers for “{question.short_title}”.")
         return value
+    if question.input_type == "text":
+        message = str(value).strip()
+        if len(message) > question.max_value:
+            raise Invalid(f"“{question.short_title}” can be up to {question.max_value} letters long.")
+        return message
     if not isinstance(value, int) or not question.min_value <= value <= question.max_value:
         raise Invalid(f"“{question.short_title}” must be a number from {question.min_value} to {question.max_value}.")
     return value
@@ -87,10 +92,11 @@ def merge_answers(
 
     merged = {k: v for k, v in saved.items() if k in by_key}
     for key, value in changes.items():
-        if value is None:
+        checked = None if value is None else check_answer(by_key[key], value)
+        if checked is None or checked == "":
             merged.pop(key, None)
         else:
-            merged[key] = check_answer(by_key[key], value)
+            merged[key] = checked
 
     applicable = {q.key for q in visible_questions(questions, merged)}
     kept = {k: v for k, v in merged.items() if k in applicable}

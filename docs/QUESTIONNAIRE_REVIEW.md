@@ -7,8 +7,8 @@ it before real people use the app.
 The Canva design linked from the requirements document could not be opened automatically. If it
 contains agreed questions, they replace these drafts.
 
-To change anything, see [Change a question](../database/README.md#change-a-question). No new release
-of the app is needed.
+To change anything, see [Changing content](../database/README.md#changing-content). No new release
+of the app is needed. The Needs attention rules have [their own document](ALERT_RULES_REVIEW.md).
 
 ## Decisions needed
 
@@ -18,8 +18,21 @@ of the app is needed.
 | 2 | Which questions must be answered to finish a check-in? | The ones marked "Yes" below |
 | 3 | "How long did you walk today?" has no answer for a walk under 10 minutes. Should there be one? | Uses the four agreed answers unchanged |
 | 4 | Should the balance question still appear on a day with no walk? | Hides it, because it asks about steadiness "while walking" |
-| 5 | Is the rule for pointing out changes suitable? | See "Rule for pointing out changes" |
+| 5 | Are the new Mind and mood questions right? | See "Changes after the student review" |
 | 6 | How often should each exercise be done, and who is it suitable for? | Says "How often: ask your physiotherapist." |
+
+## Changes after the student review
+
+| Change | Now |
+|---|---|
+| Mood has new answers: Lonely, Dull, Okay, Happy | Each has a short explanation, because "Lonely" is about company and "Dull" is about mood. Time with other people is still a question of its own |
+| The memory question was replaced | "Did you complete your routine activities?" The brief gave no answers, so these are a draft |
+| A question to answer in your own words was added | Wording as given. Up to 500 characters |
+| "Was your sleep disturbed last night?" was removed | The number of times awake and the reason stay |
+
+The two removed questions are switched off, not deleted. Answers from before are kept and still shown
+on their own days. **Old mood answers now show the new words:** "Very low" shows as "Lonely" and "A
+little low" as "Dull". Keep this in mind when reading records from before the change.
 
 ## Agreed questions (mobility)
 
@@ -53,7 +66,6 @@ Copied exactly from the brief.
 
 | Question | Answers | Must answer |
 |---|---|---|
-| Was your sleep disturbed last night? | No, I slept well / Yes, a little / Yes, a lot | Yes |
 | How many times did you wake up during the night? | A number from 0 to 15 | Yes |
 | What woke you up most? | I needed the toilet / Pain or discomfort / Worry or thoughts / Noise or light / Something else | No. Shown only if they woke up |
 
@@ -72,23 +84,11 @@ as one.
 
 | Question | Answers | Must answer |
 |---|---|---|
-| How was your mood today? | Very low / A little low / Okay / Good | Yes |
-| How was your memory today? | I forgot many things / I forgot some things / I forgot one or two small things / I remembered things as usual | No |
+| How was your mood today? | Lonely (I missed having someone with me) / Dull (I felt low, or not interested in much) / Okay (Neither good nor bad) / Happy (I felt cheerful) | Yes |
+| Did you complete your routine activities? | No, I could not do them / Only some of them / Yes, with some help / Yes, all by myself | No |
 | Did you talk to or spend time with other people today? | Not at all / A little / Some of the day / A lot | No |
 | Did you enjoy the things you usually like doing? | Not at all / A little / Mostly / Yes, as usual | No |
-
-## Rule for pointing out changes
-
-The Health Trends page points out a change when a person's recent answers differ from their own usual
-answers. It never compares people with each other or with a medical standard.
-
-- It compares the last 7 days with the middle answer from the 28 days before.
-- It needs at least 5 recorded days in the last 7, and at least 10 in the 28 before.
-- At least 80% of the recent days must differ in the same direction.
-
-These numbers were chosen to avoid reacting to one or two unusual days. **They have not been
-clinically tested.** The message shown is: "There can be many reasons for a change. If it worries
-you, talk to your doctor."
+| Do you have any activities you would enjoy doing, or anything you want to share with your caregiver? | Own words. The app says who can read it | No |
 
 ## Exercises
 
@@ -110,5 +110,4 @@ feel pain, dizzy, breathless or unsteady, and get help."
 | Area | Checked by | Date |
 |---|---|---|
 | Questions and answers | | |
-| Rule for pointing out changes | | |
 | Exercises | | |

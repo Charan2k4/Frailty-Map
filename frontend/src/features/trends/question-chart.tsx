@@ -2,15 +2,16 @@
 
 import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
 import type { AnswerOption, QuestionTrend, Trends } from "@/types/api";
-import { summaryText } from "@/lib/summaries";
+import { singular, summaryText } from "@/lib/summaries";
 import { ChartCard, ChartTooltip } from "./chart-card";
-import { bucketName, bucketTick, chart, chartMargin, gapNote, orderedColors, tick, timeAxis } from "./chart-theme";
+import { bucketName, bucketTick, chart, chartMargin, gapNote, orderedColors, timeAxis, useChartText } from "./chart-theme";
 
 const NOT_RECORDED = "Not recorded";
 type Frame = Pick<Trends, "buckets" | "bucket_size" | "minimum_records">;
 
 /** Picks the right chart for a question: answers by day, answers counted, or amounts. */
 export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: Frame }) {
+  const font = useChartText();
   const options = trend.options
     .filter((o): o is AnswerOption & { rank: number } => o.rank !== null)
     .sort((a, b) => a.rank - b.rank);
@@ -35,9 +36,9 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
   type Row = (typeof rows)[number];
   const count = (row: Row, o: AnswerOption) => (row as unknown as Record<string, number>)[`count_${o.value}`];
 
-  const axis = <XAxis {...timeAxis(rows.length)} />;
+  const axis = <XAxis {...timeAxis(rows.length, font.tick)} />;
   const grid = <CartesianGrid vertical={false} stroke={chart.grid} syncWithTicks />;
-  const amount = (n: number) => `${n} ${unit}`.trim();
+  const amount = (n: number) => singular(`${n} ${unit}`.trim());
 
   let body: React.ReactElement;
   let table: { headers: string[]; cells: (row: Row) => string[] };
@@ -55,7 +56,7 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
       <BarChart data={rows} margin={chartMargin} accessibilityLayer>
         {grid}
         {axis}
-        <YAxis tick={tick} tickLine={false} axisLine={false} width={36} allowDecimals={false} domain={[0, (max: number) => Math.max(4, Math.ceil(max))]} />
+        <YAxis tick={font.tick} tickLine={false} axisLine={false} width={font.width(36)} allowDecimals={false} domain={[0, (max: number) => Math.max(4, Math.ceil(max))]} />
         <Tooltip
           cursor={{ fill: "#eef3f9" }}
           content={
@@ -73,12 +74,12 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
         />
         <Bar dataKey="average" fill={chart.series} maxBarSize={24} radius={[4, 4, 0, 0]} isAnimationActive={false}>
           {/* With seven days there is room to label each one, which also tells 0 apart from a gap. */}
-          {rows.length <= 7 && <LabelList dataKey="average" position="top" fill={chart.text} fontSize={16} fontWeight={700} />}
+          {rows.length <= 7 && <LabelList dataKey="average" position="top" {...font.label} />}
         </Bar>
       </BarChart>
     );
   } else if (daily) {
-    table = { headers: ["Day", "Your answer"], cells: (r) => [r.label ?? NOT_RECORDED] };
+    table = { headers: ["Day", "Answer"], cells: (r) => [r.label ?? NOT_RECORDED] };
     body = (
       <LineChart data={rows} margin={chartMargin} accessibilityLayer>
         {grid}
@@ -93,10 +94,10 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
             const option = options.find((o) => o.rank === rank);
             return option ? short(option) : "";
           }}
-          tick={tick}
+          tick={font.tick}
           tickLine={false}
           axisLine={false}
-          width={128}
+          width={font.width(128)}
         />
         <Tooltip
           cursor={{ stroke: chart.axis }}
@@ -120,7 +121,7 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
       </LineChart>
     );
   } else {
-    note = `Each bar shows how many days you gave each answer in one ${frame.bucket_size}.`;
+    note = `Each bar shows how many days had each answer in one ${frame.bucket_size}.`;
     legend = options.map((o, i) => ({ label: short(o), color: colors[i] }));
     table = {
       headers: ["Time", ...options.map(short)],
@@ -130,7 +131,7 @@ export function QuestionChart({ trend, frame }: { trend: QuestionTrend; frame: F
       <BarChart data={rows} margin={chartMargin} accessibilityLayer>
         {grid}
         {axis}
-        <YAxis tick={tick} tickLine={false} axisLine={false} width={36} allowDecimals={false} />
+        <YAxis tick={font.tick} tickLine={false} axisLine={false} width={font.width(36)} allowDecimals={false} />
         <Tooltip
           cursor={{ fill: "#eef3f9" }}
           content={

@@ -32,7 +32,7 @@ def no_waiting(monkeypatch):
 
 
 async def send(flaky: Flaky, method: str, path: str, headers=None) -> httpx.Response:
-    async with httpx.AsyncClient(transport=RetryTransport(flaky)) as client:
+    async with httpx.AsyncClient(transport=RetryTransport(flaky, flaky)) as client:
         return await client.request(method, URL + path, json={"a": 1}, headers=headers)
 
 
@@ -41,9 +41,10 @@ async def send(flaky: Flaky, method: str, path: str, headers=None) -> httpx.Resp
     [
         ("GET", "/exercises", None),
         ("PATCH", "/profiles", None),
-        ("DELETE", "/schedules", None),
         ("POST", "/exercise_logs", UPSERT),
+        ("POST", "/notifications", {"Prefer": "resolution=ignore-duplicates"}),
         ("POST", "/rpc/save_checkin", None),
+        ("POST", "/rpc/evaluate_health_alerts", None),
     ],
 )
 async def test_repeatable_requests_survive_a_dropped_connection(method, path, headers):
@@ -52,24 +53,40 @@ async def test_repeatable_requests_survive_a_dropped_connection(method, path, he
     assert flaky.bodies == [b'{"a":1}'] * 3
 
 
-@pytest.mark.parametrize("path", ["/schedules", "/rpc/change_medication_times"])
-async def test_other_requests_are_sent_only_once(path):
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/schedules"),
+        ("DELETE", "/schedules"),
+        ("POST", "/rpc/change_medication_schedule"),
+        ("POST", "/rpc/request_caregiver_access"),
+    ],
+)
+async def test_other_requests_are_sent_only_once(method, path):
     flaky = Flaky(drops=1)
     with pytest.raises(httpx.RemoteProtocolError):
-        await send(flaky, "POST", path)
+        await send(flaky, method, path)
     assert len(flaky.bodies) == 1
+
+
+async def test_requests_sent_once_do_not_share_a_connection_with_the_others():
+    shared, single = Flaky(drops=0), Flaky(drops=0)
+    async with httpx.AsyncClient(transport=RetryTransport(shared, single)) as client:
+        await client.get(URL + "/exercises")
+        await client.post(URL + "/schedules", json={"a": 1})
+    assert (shared.bodies, single.bodies) == ([b""], [b'{"a":1}'])
 
 
 async def test_it_gives_up_when_the_connection_keeps_dropping():
     flaky = Flaky(drops=9)
     with pytest.raises(httpx.RemoteProtocolError):
         await send(flaky, "GET", "/exercises")
-    assert len(flaky.bodies) == module.ATTEMPTS
+    assert len(flaky.bodies) == len(module.REPLY_SECONDS)
 
 
 async def test_a_connection_that_goes_silent_is_replaced(monkeypatch):
     """A real HTTP/2 server ignores its first connection and answers on the next one."""
-    monkeypatch.setattr(module, "REPLY_SECONDS", 0.3)
+    monkeypatch.setattr(module, "REPLY_SECONDS", (0.3, 3))
     connections = 0
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -88,7 +105,7 @@ async def test_a_connection_that_goes_silent_is_replaced(monkeypatch):
 
     server = await asyncio.start_server(serve, "127.0.0.1", 0)
     url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-    transport = RetryTransport(httpx.AsyncHTTPTransport(http1=False, http2=True))
+    transport = RetryTransport(httpx.AsyncHTTPTransport(http1=False, http2=True), Flaky(drops=0))
     async with httpx.AsyncClient(transport=transport, timeout=5) as client:
         replies = await asyncio.gather(client.get(url + "/a"), client.get(url + "/b"))
     server.close()
@@ -109,5 +126,5 @@ async def test_a_reply_cut_off_halfway_is_asked_for_again():
             yield b"[1,"
             raise httpx.ReadError("connection lost")
 
-    async with httpx.AsyncClient(transport=RetryTransport(CutOff())) as client:
+    async with httpx.AsyncClient(transport=RetryTransport(CutOff(), Flaky(drops=0))) as client:
         assert (await client.get(URL + "/exercises")).json() == [1, 2]

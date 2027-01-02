@@ -132,7 +132,7 @@ function ExerciseCard({ exercise, today }: { exercise: Exercise; today: IsoDate 
                     Cancel
                   </Button>
                 )}
-                <Button busy={save.isPending} aria-label={editing ? undefined : `Mark ${exercise.name} as done`} onClick={record}>
+                <Button busy={save.isPending} aria-label={editing ? undefined : `Mark as done: ${exercise.name}`} onClick={record}>
                   {editing ? "Save" : "Mark as done"}
                 </Button>
               </div>

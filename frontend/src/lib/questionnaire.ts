@@ -3,6 +3,7 @@
  * backend/app/services/questionnaire.py, which has the final say when saving.
  */
 import type { Answers, AnswerValue, Question } from "@/types/api";
+import { singular } from "./summaries";
 
 export function visibleQuestions(questions: Question[], answers: Answers): Question[] {
   const shown = new Set<string>();
@@ -35,6 +36,6 @@ export function missingRequired(questions: Question[], answers: Answers): Questi
 }
 
 export function answerLabel(question: Question, value: AnswerValue): string {
-  if (question.input_type === "number") return question.unit ? `${value} ${question.unit}` : String(value);
+  if (question.input_type === "number") return singular(`${value} ${question.unit ?? ""}`.trim());
   return question.options.find((o) => o.value === value)?.label ?? String(value);
 }

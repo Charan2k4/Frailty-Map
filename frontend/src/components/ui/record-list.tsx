@@ -3,7 +3,7 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "./button";
-import { QueryView, SaveError } from "./feedback";
+import { Alert, QueryView, SaveError } from "./feedback";
 import { CheckboxGroup, Field, SelectField } from "./field";
 
 export type FormValues = Record<string, string | string[]>;
@@ -18,6 +18,8 @@ export interface FieldSpec {
   min?: string;
   max?: string;
   options?: { value: string; label: string }[];
+  /** Used when adding only, for example the day a medicine starts. */
+  newOnly?: boolean;
   /** Hides the field unless this returns true for the current values. */
   visible?: (values: FormValues) => boolean;
 }
@@ -40,6 +42,8 @@ interface RecordListProps<Item extends { id: string }, Input> {
   renderItem: (item: Item) => React.ReactNode;
   itemName: (item: Item) => string;
   removeWarning?: string;
+  /** Shows the list without the buttons to add, change and remove. */
+  readOnly?: boolean;
   query: { data: Item[] | undefined; error: unknown; refetch: () => unknown };
   create: Mutation<Input>;
   update: Mutation<{ id: string; item: Input }>;
@@ -60,7 +64,7 @@ export function RecordList<Item extends { id: string }, Input>(props: RecordList
 
   const form = (item: Item | null) => (
     <RecordForm
-      fields={props.fields}
+      fields={props.fields.filter((f) => !item || !f.newOnly)}
       initial={item ? props.toForm(item) : props.blank}
       submitLabel={item ? "Save changes" : `Add ${noun}`}
       busy={create.isPending || update.isPending}
@@ -88,7 +92,7 @@ export function RecordList<Item extends { id: string }, Input>(props: RecordList
                 ) : (
                   <>
                     {renderItem(item)}
-                    {removing === item.id ? (
+                    {props.readOnly ? null : removing === item.id ? (
                       <div className="mt-3 rounded-xl bg-danger-soft p-4" role="alertdialog" aria-label={`Remove ${noun}`}>
                         <p className="text-lg font-semibold">
                           Remove “{itemName(item)}”? {props.removeWarning}
@@ -108,13 +112,13 @@ export function RecordList<Item extends { id: string }, Input>(props: RecordList
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <Button variant="quiet" aria-label={`Change ${itemName(item)}`} onClick={() => open(item.id)}>
+                      <div className="mt-2 -ml-2 flex flex-wrap">
+                        <Button variant="quiet" size="small" aria-label={`Change ${itemName(item)}`} onClick={() => open(item.id)}>
                           <Pencil aria-hidden className="size-5" /> Change
                         </Button>
                         <Button
-                          variant="quiet"
-                          className="text-danger"
+                          variant="quietDanger"
+                          size="small"
                           aria-label={`Remove ${itemName(item)}`}
                           onClick={() => {
                             open(null);
@@ -130,7 +134,7 @@ export function RecordList<Item extends { id: string }, Input>(props: RecordList
               </li>
             ))}
           </ul>
-          {editing === "new" ? (
+          {props.readOnly ? null : editing === "new" ? (
             <div className="rounded-xl border-2 border-primary p-4">{form(null)}</div>
           ) : (
             <Button variant="secondary" onClick={() => open("new")}>
@@ -161,6 +165,8 @@ function RecordForm({
   onCancel: () => void;
 }) {
   const [values, setValues] = useState(initial);
+  const [missing, setMissing] = useState<string | null>(null);
+  const shown = fields.filter((f) => f.visible?.(values) ?? true);
   const set = (name: string, value: string | string[]) => setValues((old) => ({ ...old, [name]: value }));
 
   return (
@@ -168,12 +174,14 @@ function RecordForm({
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
+        // The browser checks every other field, but has no rule for "at least one of these".
+        const empty = shown.find((f) => f.type === "checkboxes" && f.required && values[f.name].length === 0);
+        setMissing(empty ? empty.label : null);
+        if (empty) return;
         onSubmit(values).catch(() => undefined); // the error is shown below
       }}
     >
-      {fields
-        .filter((f) => f.visible?.(values) ?? true)
-        .map((f, index) => {
+      {shown.map((f, index) => {
           const value = values[f.name];
           if (f.type === "checkboxes") {
             return (
@@ -217,7 +225,7 @@ function RecordForm({
             />
           );
         })}
-      <SaveError error={error} />
+      {missing ? <Alert tone="danger">Please choose at least one: {missing}</Alert> : <SaveError error={error} />}
       <div className="flex flex-wrap gap-3">
         <Button type="submit" busy={busy}>
           {submitLabel}

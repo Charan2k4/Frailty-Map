@@ -4,9 +4,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.alerts import AttentionOut
 from app.schemas.checkins import CheckinProgress, CheckinStatus, Option
 from app.schemas.medications import ChecklistOut
-from app.schemas.schedules import Occurrence
+from app.schemas.schedules import MedicalTestOut, Occurrence
 
 Period = Literal["week", "month", "six_months", "year"]
 
@@ -107,22 +108,6 @@ class MedicationTrend(BaseModel):
     values: list[DoseCounts | None]
 
 
-class NoticedChange(BaseModel):
-    key: str
-    section_key: str
-    short_title: str
-    usual: str
-    recent: str
-    different_days: int
-    recorded_days: int
-
-
-class ChangeCheck(BaseModel):
-    changes: list[NoticedChange]
-    checked: int = Field(description="Indicators that had enough records to check")
-    rule: str
-
-
 class TrendsOut(BaseModel):
     period: Period
     bucket_size: Literal["day", "week", "month"]
@@ -137,7 +122,7 @@ class TrendsOut(BaseModel):
     questions: list[QuestionTrend]
     exercises: list[ExerciseTrend]
     medication: MedicationTrend
-    noticed: ChangeCheck
+    attention: AttentionOut
 
 
 class WeekDay(BaseModel):
@@ -173,5 +158,6 @@ class HomeOut(BaseModel):
     exercises: list[HomeExercise]
     schedule_today: list[Occurrence]
     upcoming_appointments: list[Occurrence]
+    tests: list[MedicalTestOut] = Field(description="Medical tests that are due soon or overdue")
     glance: list[QuestionTrend] = Field(description="Headline indicators for the last 7 days")
     glance_days: list[Bucket]

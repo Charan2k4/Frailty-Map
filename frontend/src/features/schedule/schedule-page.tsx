@@ -1,19 +1,18 @@
 "use client";
 
+import { CalendarClock, CalendarDays, CircleHelp, ListChecks, Pill } from "lucide-react";
 import { Card, PageHeader } from "@/components/ui/card";
-import { QueryView } from "@/components/ui/feedback";
+import { Alert, QueryView } from "@/components/ui/feedback";
 import { optionalText, RecordList } from "@/components/ui/record-list";
-import { useCheckin, useRecordList } from "@/hooks/queries";
+import { MedicineChecklist } from "@/features/medicines/medicine-checklist";
+import { usePlan, useRecordList } from "@/hooks/queries";
+import { firstName, usePerson } from "@/hooks/use-person";
 import { formatTime, relativeDay, type IsoDate } from "@/lib/dates";
 import { scheduleService } from "@/services";
-import type { Repeats, ScheduleItem, ScheduleKind } from "@/types/api";
-
-const kinds: { value: ScheduleKind; label: string }[] = [
-  { value: "appointment", label: "Appointment" },
-  { value: "activity", label: "Activity" },
-  { value: "exercise", label: "Exercise" },
-  { value: "other", label: "Other" },
-];
+import type { Plan, Repeats, ScheduleItem, ScheduleKind } from "@/types/api";
+import { kinds } from "./kinds";
+import { MedicalTests } from "./medical-tests";
+import { OccurrenceList } from "./occurrence-list";
 
 const repeats: { value: Repeats; label: string }[] = [
   { value: "none", label: "Does not repeat" },
@@ -21,12 +20,72 @@ const repeats: { value: Repeats; label: string }[] = [
   { value: "weekly", label: "Every week" },
 ];
 
+/** Everything planned, for the signed-in person or the person a caregiver is looking at. */
 export function SchedulePage() {
-  const today = useCheckin("today"); // the server decides which day is "today"
+  const person = usePerson();
+  const plan = usePlan();
+  const readOnly = person !== null && !person.sharing.can_manage_schedule;
   return (
     <>
-      <PageHeader title="My schedule">Appointments and activities coming up.</PageHeader>
-      <QueryView query={today}>{({ date }) => <ScheduleList today={date} />}</QueryView>
+      <PageHeader title={person ? "Schedule" : "My schedule"}>Medicines, exercises, appointments and medical tests.</PageHeader>
+      {person && (
+        <Alert className="mb-5">
+          <p className="text-lg">
+            {readOnly
+              ? `You can look at this schedule. To let you add to it, ${firstName(person.full_name)} can change what is shared with you.`
+              : `${firstName(person.full_name)} is told about every change you make here.`}
+          </p>
+        </Alert>
+      )}
+      <QueryView query={plan} loadingLabel="Loading the schedule…">
+        {(data) => (
+          <div className="space-y-5">
+            <Today plan={data} />
+            {data.missed.length > 0 && (
+              <Card title="Not marked in the last 7 days" icon={CircleHelp}>
+                <OccurrenceList items={data.missed} today={data.date} showDay />
+              </Card>
+            )}
+            <Card title="Coming up" icon={CalendarClock}>
+              {data.upcoming.length > 0 ? (
+                <OccurrenceList items={data.upcoming} today={data.date} showDay />
+              ) : (
+                <p className="text-lg text-muted">Nothing planned after today.</p>
+              )}
+            </Card>
+            <MedicalTests today={data.date} readOnly={readOnly} />
+            <ScheduleList today={data.date} readOnly={readOnly} />
+          </div>
+        )}
+      </QueryView>
+    </>
+  );
+}
+
+function Today({ plan }: { plan: Plan }) {
+  const { today, medicines, date } = plan;
+  return (
+    <>
+      {medicines && medicines.total > 0 && (
+        <Card
+          title="Medicines today"
+          icon={Pill}
+          aside={
+            <span className="text-lg font-semibold">
+              {medicines.taken} of {medicines.total} taken
+            </span>
+          }
+        >
+          <MedicineChecklist checklist={medicines} />
+        </Card>
+      )}
+      <Card title="Today" icon={CalendarDays}>
+        {today.length > 0 ? (
+          <OccurrenceList items={today} today={date} />
+        ) : (
+          <p className="text-lg text-muted">Nothing else planned for today.</p>
+        )}
+      </Card>
     </>
   );
 }
@@ -43,13 +102,15 @@ function when(item: ScheduleItem, today: IsoDate): string {
     .join(" · ");
 }
 
-function ScheduleList({ today }: { today: IsoDate }) {
+function ScheduleList({ today, readOnly }: { today: IsoDate; readOnly: boolean }) {
+  const person = usePerson();
   return (
-    <Card>
+    <Card title="Everything on the schedule" icon={ListChecks}>
       <RecordList
         noun="item"
         emptyText="Nothing planned yet."
-        {...useRecordList(scheduleService)}
+        readOnly={readOnly}
+        {...useRecordList(scheduleService(person?.id ?? null))}
         fields={[
           { name: "kind", label: "What kind?", type: "select", options: kinds },
           { name: "title", label: "What is it?", hint: "For example: visit to the doctor", required: true, maxLength: 160 },

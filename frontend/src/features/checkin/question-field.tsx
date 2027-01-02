@@ -2,6 +2,7 @@
 
 import { GlassWater } from "lucide-react";
 import { useId } from "react";
+import { inputClass, RadioCard } from "@/components/ui/field";
 import { Stepper } from "@/components/ui/stepper";
 import { cx } from "@/lib/cx";
 import type { AnswerValue, Question } from "@/types/api";
@@ -46,27 +47,24 @@ export function QuestionField({
       {question.input_type === "single_choice" ? (
         <div className="grid gap-3">
           {question.options.map((option) => (
-            <label
+            <RadioCard
               key={option.value}
-              className="flex min-h-16 items-center gap-4 rounded-xl border-2 border-control bg-surface px-4 py-3 text-lg has-checked:border-primary has-checked:bg-primary-soft has-checked:font-semibold has-focus-visible:outline-3 has-focus-visible:outline-offset-3 has-focus-visible:outline-ink"
-            >
-              <input
-                type="radio"
-                name={question.key}
-                value={option.value}
-                checked={value === option.value}
-                onChange={() => onChange(option.value)}
-                className="size-7 shrink-0 accent-primary outline-none"
-              />
-              {option.label}
-            </label>
+              name={question.key}
+              value={option.value}
+              label={option.label}
+              hint={option.hint}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+            />
           ))}
         </div>
+      ) : question.input_type === "text" ? (
+        <TextAnswer question={question} value={typeof value === "string" ? value : ""} onChange={onChange} />
       ) : (
         <NumberAnswer question={question} value={typeof value === "number" ? value : null} onChange={onChange} />
       )}
 
-      {answered && !question.is_required && (
+      {answered && !question.is_required && question.input_type !== "text" && (
         <button
           type="button"
           className="mt-3 min-h-12 px-2 text-lg font-semibold text-primary underline underline-offset-4"
@@ -76,6 +74,35 @@ export function QuestionField({
         </button>
       )}
     </fieldset>
+  );
+}
+
+function TextAnswer({
+  question,
+  value,
+  onChange,
+}: {
+  question: Question;
+  value: string;
+  onChange: (value: string | null) => void;
+}) {
+  const id = useId();
+  const max = question.max_value ?? 500;
+  return (
+    <div>
+      <textarea
+        aria-label={question.question_text}
+        aria-describedby={id}
+        rows={4}
+        maxLength={max}
+        value={value}
+        onChange={(e) => onChange(e.target.value.trim() ? e.target.value : null)}
+        className={inputClass}
+      />
+      <p id={id} className="text-muted">
+        {value.length} of {max} letters used
+      </p>
+    </div>
   );
 }
 

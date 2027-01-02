@@ -8,6 +8,7 @@ from uuid import UUID
 from app.core.database import Database
 from app.core.errors import Invalid
 from app.schemas.checkins import AnswerValue, CheckinDay, CheckinOut, MobilityRecord, RecordedAnswer
+from app.services import alerts
 from app.services.edit_window import is_editable, require_editable
 from app.services.questionnaire import all_questions, load_questionnaire, merge_answers, progress
 
@@ -26,6 +27,7 @@ async def _fetch(db: Database, user_id: UUID, day: date) -> dict[str, Any] | Non
 
 
 def _answers(row: dict[str, Any] | None) -> dict[str, AnswerValue]:
+    """Every saved answer, including answers to questions that are no longer asked."""
     responses = row["responses"] if row else []
     return {
         r["question_key"]: r["answer_value"] if r["numeric_value"] is None else int(r["numeric_value"])
@@ -37,7 +39,8 @@ async def get_checkin(db: Database, user_id: UUID, day: date, today: date) -> Ch
     questionnaire, row = await asyncio.gather(load_questionnaire(db), _fetch(db, user_id, day))
     questions = all_questions(questionnaire)
     order = {q.key: i for i, q in enumerate(questions)}
-    answers = _answers(row)
+    # Retired questions stay in `responses` (the record) but not in `answers` (the form).
+    answers = {k: v for k, v in _answers(row).items() if k in order}
     responses = sorted(
         row["responses"] if row else [],
         key=lambda r: (order.get(r["question_key"], len(order)), r["question_key"]),
@@ -87,6 +90,8 @@ async def save_checkin(
             "p_submit": submit,
         },
     ).execute()
+    if submit or completed:
+        await alerts.refresh_quietly(db, user_id)
     return await get_checkin(db, user_id, day, today)
 
 

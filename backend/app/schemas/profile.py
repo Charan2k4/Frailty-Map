@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import InputModel, text
 from app.utils.dates import is_valid_timezone
 
+TextSize = Literal["small", "medium", "large"]
 Gender = Literal["female", "male", "other", "prefer_not_to_say"]
 HistoryType = Literal["surgery", "hospital_stay", "fall", "injury", "allergy", "other"]
 
@@ -43,6 +44,10 @@ class ProfileUpdate(InputModel):
         if not is_valid_timezone(value):
             raise ValueError("is not a known time zone")
         return value
+
+
+class Preferences(InputModel):
+    text_size: TextSize
 
 
 class ContactIn(InputModel):
